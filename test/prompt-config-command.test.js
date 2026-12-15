@@ -1,0 +1,118 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DEFAULTS, normalizeConfig, normalizeOverrides } from '../lib/config.js'
+import { buildPromptText } from '../lib/prompt.js'
+import { createCommand } from '../lib/command.js'
+import { saveOverrides } from '../lib/state.js'
+import { makeRuntime, makeLogger } from '../support/helpers.js'
+
+test('configuration fills documented defaults and validates retry budget', () => {
+  const config = normalizeConfig(undefined)
+  assert.equal(config.narration, true)
+  assert.equal(config.gate, true)
+  assert.equal(config.interrupt, true)
+  assert.equal(config.children, 'report')
+  assert.equal(config.maxNarrationDenials, DEFAULTS.maxNarrationDenials)
+  assert.deepEqual(config.quietTools, [])
+  for (const bad of [-1, 11, 1.5, '2']) {
+    assert.throws(() => normalizeConfig({ maxNarrationDenials: bad }), /between 0 and 10/)
+  }
+  assert.throws(() => normalizeConfig({ narrative: true, narration: 'yes' }), /config\.narration must be a boolean/)
+  assert.throws(() => normalizeConfig({ children: 'always' }), /config\.children must be one of/)
+  assert.throws(() => normalizeConfig({ irreversibleBash: ['[broken'] }), /invalid regular expression/)
+})
+
+test('configuration clones lists and override loader accepts only known typed keys', () => {
+  const quietTools = ['read_*']
+  const config = normalizeConfig({ quietTools })
+  assert.notEqual(config.quietTools, quietTools)
+  quietTools.push('write')
+  assert.deepEqual(config.quietTools, ['read_*'])
+  assert.deepEqual(normalizeOverrides({
+    narration: false,
+    gate: 'no',
+    interrupt: true,
+    children: 'soft',
+    maxNarrationDenials: 0,
+    unknown: true,
+  }), { narration: false, interrupt: true, children: 'soft' })
+})
+
+test('prompt requires short in-process narration while keeping the final report clean', () => {
+  const text = buildPromptText({ narration: true, gate: false, interrupt: false })
+  assert.match(text, /compact progress commentary inside the execution process/)
+  assert.match(text, /usually one sentence, at most two/)
+  assert.match(text, /do NOT replay the process narration/)
+  assert.match(text, /final answer is the last assistant reply that has no tool calls/)
+  assert.doesNotMatch(text, /Do not narrate read-only actions/)
+  assert.doesNotMatch(text, /Ask instead of guessing/)
+})
+
+test('prompt switches and cache-safe section format are retained', () => {
+  assert.equal(buildPromptText({ narration: false, gate: false, interrupt: false }), '')
+  const all = buildPromptText({ narration: true, gate: true, interrupt: true })
+  assert.ok(all.startsWith('## dsh-narrator policy'))
+  assert.match(all, /^1\. Visible process narration/m)
+  assert.match(all, /^2\. Ask instead of guessing/m)
+  assert.match(all, /^3\. Gated irreversible actions/m)
+  assert.match(all, /^4\. The newest instruction wins/m)
+  const gateOnly = buildPromptText({ narration: false, gate: true, interrupt: false })
+  assert.doesNotMatch(gateOnly, /Visible process narration/)
+  assert.match(gateOnly, /^1\. Ask instead of guessing/m)
+})
+
+test('/narrator status reports enforcement and compact client presentation', () => {
+  const runtime = makeRuntime()
+  const command = createCommand({ runtime })
+  const result = command.handler({ rawInput: 'status' })
+  assert.equal(result.kind, 'success')
+  assert.match(result.text, /强制门禁:.*最多拦截 2 次/)
+  assert.match(result.text, /过程呈现:.*紧凑旁白行.*foldedReplies=final.*仅保留最终回答/)
+  assert.match(result.text, /旁白 narration: on/)
+})
+
+test('/narrator toggles persist only explicit overrides and reset clears them', () => {
+  const previous = process.env.DSH_HOME
+  const temporary = mkdtempSync(join(tmpdir(), 'dsh-narrator-test-'))
+  process.env.DSH_HOME = temporary
+  try {
+    const runtime = makeRuntime()
+    runtime.overrides = {}
+    runtime.rawConfig = {}
+    runtime.setMany = function setMany(partial) {
+      for (const [key, value] of Object.entries(partial)) {
+        this.settings[key] = value
+        this.overrides[key] = value
+      }
+      saveOverrides(this.overrides, makeLogger())
+    }
+    runtime.reset = function reset() {
+      for (const key of Object.keys(this.overrides)) delete this.overrides[key]
+      Object.assign(this.settings, { narration: true, gate: true, interrupt: true, children: 'report' })
+      rmSync(join(temporary, 'narrator', 'state.json'), { force: true })
+    }
+    const command = createCommand({ runtime })
+    assert.equal(command.handler({ rawInput: 'narration off' }).kind, 'success')
+    assert.equal(runtime.settings.narration, false)
+    assert.equal(runtime.overrides.gate, undefined)
+    const path = join(temporary, 'narrator', 'state.json')
+    assert.equal(existsSync(path), true)
+    assert.match(readFileSync(path, 'utf8'), /"narration": false/)
+    const off = command.handler({ rawInput: 'off' })
+    assert.equal(off.kind, 'success')
+    assert.match(off.text, /三开关已全部关闭/)
+    assert.equal(command.handler({ rawInput: 'children bogus' }).kind, 'error')
+    assert.equal(command.handler({ rawInput: 'nonsense' }).text.includes('用法:'), true)
+    assert.equal(command.handler({ rawInput: 'reset' }).kind, 'success')
+    assert.deepEqual(runtime.overrides, {})
+    assert.equal(existsSync(path), false)
+    assert.equal(runtime.settings.narration, true)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(temporary, { recursive: true, force: true })
+  }
+})

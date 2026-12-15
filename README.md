@@ -1,127 +1,183 @@
-# dsh-narrator ｜ 旁白
+# dsh-narrator ｜ 旁白 0.3.0
 
-> 给 DSH（DeepSeek Harness）的 Agent 加一层"保镖"：**重要动作前后先用白话说明、不确定时先问再动手、执行中你一插话它立刻停下照你说的做。**
+> 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑的过程行留在执行链里；回合结束后只保留干净的最终汇报。
 
----
+面向 DSH `0.3.0-rc.2` 及更新版本。零运行时依赖、无需构建；0.3.0 在 0.2.0 的强制门禁之上新增 Web 客户端呈现层。不修改任何上游 DSH 文件。
 
-## 它解决什么
+## 来源、署名与许可
 
-默认情况下，Agent 会不会解释、要不要问、能不能中途改向，全看模型自己的判断。这个插件把三件事变成"一定会发生"的政策层（不再依赖模型心情）：
+这是发布在 [`luckyzhou666/dsh-narrator`](https://github.com/luckyzhou666/dsh-narrator) 的社区衍生版，基于原作者 Chasterccj 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0`。上游采用 MIT License，允许修改、再分发与商用；本仓库保留原始 LICENSE 与版权声明，并在 [NOTICE.md](NOTICE.md) 中明确标注原作品、衍生修改与维护者。0.2.0 和 0.3.0 的改动由衍生版维护者完成，不代表原作者背书。
 
-| 行为 | 机制 | 效果 |
-| --- | --- | --- |
-| **重要动作旁白** | 系统提示里一段固定策略（cache-safe，不破坏前缀缓存） | 写文件、跑命令、装插件、改定时、派子代理之前，先用一句白话说明"要做什么、为什么"；做完再说一句"结果如何" |
-| **不确定先问** | 提示词要求自评 + `tools/pre-execute` 硬门禁 | 不可逆动作会被拦下，直到模型真的用 `ask_user_question` 问过你；同一个 turn 问过一次即可复用 |
-| **插话即停** | 监听你本人的新消息 → 取消当前 turn | 你在它干活时发一句话，它会停下手上的事，以你的最新指示开启新回合，并说明"已中止什么" |
+## 0.3.0：从“大段回复”变为过程旁白
 
-## 安装
+问题不在文案，而在 DSH 的呈现默认值：`ui-chat` 的 `foldedReplies` 默认是 `all`，所以每个工具调用前的助手正文都被当成独立最终回复，以 14px/24px 正文、16px 段距完整展开，看起来就是一长串汇报。
 
-### 方式一：Web 界面（推荐）
+0.3.0 用两个职责清晰的部分解决：
 
-1. 打开 DSH Web，左侧 **Plugins（插件）** 页
-2. **Add plugin（添加插件）**，填 `dsh-narrator`（或 GitHub 源 `github:Chasterccj/dsh-narrator`）
-3. 安装完成后确认 bundle 已启用；若没有立即生效，重启一次 DSH
+| 层 | 行为 |
+| --- | --- |
+| **原生折叠（DSH 提供）** | profile 给 `@deepseek-ai/dsh-client-ui-chat` 设置 `foldedReplies: final`。运行中的回合保持过程展开；完成后只保留最后一个无工具调用的最终回答，中间旁白随过程折叠。 |
+| **客户端过程样式（本插件）** | Web 客户端只选中同时带有 `data-chat-flow-kind="assistant-step"`、`data-turn-process-member="true"`、`data-chat-group-part="response"` 的行。它们本来就属于 DSH 的执行过程，只是 DOM 上是过程组的兄弟行；本插件只改其**内部包装层**，把排版改为 13px/20px 次要文本、品牌色细左边线和内联的小号「旁白」标签，视觉上收进思考/工具调用链。最终回答不带过程成员标记，样式完全不碰它。 |
 
-### 方式二：命令行
+显示效果：
 
-```bash
-dsh plugin --profile web add dsh-narrator
-# 或从 GitHub 装：
-dsh plugin --profile web add github:Chasterccj/dsh-narrator
-```
+- **执行中**：步骤之间是一行或几行紧凑的小字旁白，随后是工具调用行，不再出现一串大号“小作文回复”。
+- **完成后**：原生折叠收起中间旁白与工具过程；最终汇报独立显示，内容只讲结论、改动和验证。
+- **主题/字号**：沿用 DSH 的 secondary 文本色、字号变量与用户字号缩放，浅色和深色主题均可读。
+- **不依赖哈希类名**：DSH 的流式行带 CSS Modules 哈希类名（不同构建会变化），因此选择器只使用稳定的 `data-*` 契约属性和 `data-slot="conversation.chat.node"`，不依赖 `.flowItem` 等实现细节。
+- **不干扰原生折叠**：DSH 通过外层的 `content-visibility` 收起已完成回合的过程成员；本插件不改外层的 `display`、边距或边框，只装饰其内部节点，所以完成后旁白随原生过程一起消失，最后一条回答保持原样。
+- **热重载**：客户端通过 `ctx.effect` 挂载并清理单个 `<style>`；每次挂载带新 owner token，旧一代的延迟 dispose 不会误删新一代样式。
 
-`dsh plugin` 只负责把包装进 profile；装完到 Web 的 **Plugins** 页确认 bundle 已选中（首次可能需要重启一次）。
+> `foldedReplies: final` 必须由 profile 提供，插件不私自改写别的插件配置。未设该项时样式仍可生效于显式过程成员，但完成后中间回复仍按 DSH 默认全部展示；使用 0.3.0 的完整效果时请在 profile 中设为 `final`。
+
+## 为什么 0.1.0 没效果，以及 0.2.0 补了什么
+
+1. **旧提示词允许不旁白**：只要求“重要动作”，还明确写 `Do not narrate read-only actions`；读、搜、查、测几乎全被豁免。
+2. **旧版没有执行层保证**：`tools/pre-execute` 只看不可逆动作，从不检查模型是否真的写了正文。
+3. **本机曾把旁白关掉**：desktop profile 的 narrator 行曾设置 `narration: false`；现已为 `true`。
+4. **0.2.0 加了硬门禁**：每个根级工具调用前必须有可见文本，否则暂缓并让模型补说；连续静默有次数上限，防死锁。
+5. **0.3.0 修呈现和篇幅**：强制有旁白还不够，换成短句过程旁白、随执行链展示、最终汇报不混入过程日志。
+
+## 强制旁白如何工作
+
+| 层 | 机制 |
+| --- | --- |
+| **短而可见的提示** | `systemPrompt.context` 固定在历史之后注入：含工具调用的回复必须在**同一条回复**里先写普通正文。通常一句话、最多两句，不用标题、不复述工具输出。最终无工具调用的回答是唯一最终汇报，不重放过程旁白。隐藏 `reasoning` 不算正文。 |
+| **硬门禁** | `tools/pre-execute` 用 `Session.readEvents()` 增量读取，检查当前 `assistant/message` 是否至少有一个实质 `type:'text'` 块；没有就拒绝，原因以 `NARRATOR-NO-NARRATION:` 开头。 |
+| **一步恢复** | 拒绝原因要求模型先写短旁白，再**在同一条回复里重新调用**刚才的工具；只写旁白而不重试会结束本轮，任务仍未完成。 |
+| **有上限的兜底** | 同一静默 assistant 消息里的并行调用算一次尝试并一起拒绝；连续达到 `maxNarrationDenials`（默认 2）后放行并记一次警告；补上正文即清零，新回合重新严格计数。 |
+| **低误伤** | `ask_user_question` 始终可调用；`quietTools` 可显式豁免；子代理和 `run_code` 嵌套调用不受根旁白门禁影响；事件读取/门禁内部异常 fail-open。 |
+
+旁白是模型真实输出的正文，保存在会话事件中，不是插件伪造的日志，也不改写模型的正文内容。客户端只改变过程行的 CSS 呈现。
+
+## 判定细节
+
+- 只检查**根代理直接发起**的工具调用。
+- 每次看当前这一步的 `assistant/message`，不拿上一步旁白放行下一步。
+- `text` 去掉空白后至少有 2 个 Unicode 字母或数字；纯标点、emoji、零宽字符、`reasoning` / `tool-call` 都不算。
+- `assistant/message` 先提交，随后才执行 `tool/call`，所以 pre-execute 能读到同一步正文。
+- 客户端样式仅按 DSH 给出的过程标记选中，不根据文本关键词、长度或自建轮询猜测哪条是旁白。
 
 ## 配置
 
-在 profile 的 `cordis.patch.yml` 里给 `narrator` 行加 `config`（也可以直接改 profile 的 patch 文件）：
+profile 的 `cordis.patch.yml`：
 
 ```yaml
+- id: ui-chat
+  name: "@deepseek-ai/dsh-client-ui-chat"
+  config:
+    transcriptView: standard
+    foldedReplies: final       # 完成后只显示最终回答；运行中过程保持可见
+
 - id: narrator
   name: dsh-narrator
   config:
-    narration: true          # 重要动作旁白
-    gate: true               # 不确定先问（硬门禁）
-    interrupt: true          # 插话即停
-    children: report         # 子代理策略：report | soft | off
-    importantTools: []       # 额外重要动作，工具名支持 * 通配
-    quietTools: []           # 强制不旁白（优先于 importantTools）
-    irreversibleBash: []     # 额外不可逆命令正则（字符串）
-    workspaceRoot: ""        # 空 = 用会话 cwd
+    narration: true            # 注入短旁白策略并启用旁白门禁
+    maxNarrationDenials: 2     # 每回合最多连续拦截的静默尝试数；0..10，0 = 仅提示词
+    gate: true                 # 不可逆动作先问用户才放行
+    interrupt: true            # 执行中用户发消息则取消当前 turn 并改向
+    children: report           # 子代理不可逆动作：report | soft | off
+    importantTools: []         # 仅活动描述/兼容旧配置；旁白覆盖所有工具
+    quietTools: []             # 豁免工具名通配，例如 ["todo_*"]
+    irreversibleBash: []       # 额外不可逆命令正则
+    workspaceRoot: ""          # 空 = 会话 cwd；工作区外写入视为不可逆
 ```
+
+`foldedReplies` 属于 `ui-chat`，不是 narrator 的 config 字段。客户端样式没有额外开关：插件启用即有，禁用或卸载时随 `ctx.effect` 清理。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `narration` | `true` | 重要动作前/后各一句白话说明 |
-| `gate` | `true` | 不可逆动作先问用户才放行 |
-| `interrupt` | `true` | 用户在执行中发消息 → 取消当前 turn |
-| `children` | `report` | 子代理命中不可逆动作时：`report` 挡下并交回父代理；`soft` 只放行；`off` 关闭 |
-| `importantTools` | `[]` | 追加重要动作工具名（`*` 通配） |
-| `quietTools` | `[]` | 强制静音的工具（优先级最高，同时关闭该工具的硬门禁） |
-| `irreversibleBash` | `[]` | 追加不可逆 shell 正则（不区分大小写） |
-| `workspaceRoot` | `""` | 工作区根；空则用会话 cwd。写入落在根之外视为不可逆 |
-
-### 默认重要动作
-
-`write`、`edit`、`bash`/`shell`/`terminal`/`run_command`、`plugin_manager`、`subagent`、`subagent_fork`、`workflow`、`spawn_teammate`、`schedule_create`/`schedule_update`/`schedule_delete`。
-**未知工具默认也算重要动作**（宁可多解释一句）；`read`/`grep`/`glob`/`web_search`/`todo_write`/`job_*`/`list_*` 等只读与协调类工具不旁白。
-
-### 默认不可逆动作（硬门禁）
-
-- **写文件**：`write`/`edit` 的目标路径解析后落在工作区根之外
-- **插件**：`plugin_manager` 的 `install_bundle` / `remove_bundle` / `set_bundle`
-- **发布类工具**：工具名含 `publish` / `deploy` / `release`
-- **命令**：`rm`、`rmdir`、`unlink`、`mv`、`dd`、`mkfs`、`truncate`、`chmod`、`chown`/`icacls`、`sudo`/`doas`、关机/重启、`git push`、`git reset --hard`、`git clean -f`、`git branch -D`、`npm|pnpm|yarn|bun publish`、`npm|pnpm|yarn|bun add|install|remove`、Windows 的 `del` / `rd /s` / `Remove-Item` / `Format-Volume` / `Stop-Computer` / `Restart-Computer` / `Set-ExecutionPolicy`
-
-命中后模型不会直接执行：它必须先调用 `ask_user_question` 向你确认，答复后重试才放行（同一个 turn 问一次即可）。
+| `narration` | `true` | 强制可见短旁白：提示词 + 执行前门禁 |
+| `maxNarrationDenials` | `2` | 连续静默拦截上限；旁白恢复与新回合重置 |
+| `gate` | `true` | 不可逆动作需同回合先 `ask_user_question` |
+| `interrupt` | `true` | 用户插话取消当前 turn 并遵循最新指示 |
+| `children` | `report` | `report` 让子代理把被挡决策交回父代理；`soft`/`off` 不挡 |
+| `quietTools` | `[]` | 豁免旁白与不可逆门禁的工具名通配 |
+| `workspaceRoot` | `""` | 工作区根；空则用会话 cwd |
 
 ## `/narrator` 命令
 
-```
-/narrator status                      # 查看三个开关、子代理策略与来源
-/narrator on | off                    # 三个行为一起开关
-/narrator narration on|off
-/narrator gate on|off
-/narrator interrupt on|off
+```text
+/narrator status                         # 当前值、来源、强制门禁、拦截预算与过程呈现
+/narrator on | off                       # 同时切换旁白 / 先问 / 插话即停
+/narrator narration on|off               # 只切旁白（提示词 + 门禁）
+/narrator gate on|off                    # 只切不可逆确认
+/narrator interrupt on|off               # 只切插话即停
 /narrator children report|soft|off
-/narrator reset                       # 清除命令覆盖，回到配置默认值
+/narrator reset                          # 清除命令覆盖，回到配置默认值
 ```
 
-命令的覆盖值会持久化到 `$DSH_HOME/narrator/state.json`（Windows 一般是 `%USERPROFILE%\.dsh\narrator\state.json`），重启后保留；`/narrator reset` 删除该文件。
+命令覆盖存于 `$DSH_HOME/narrator/state.json`，只存显式切换过的键；`reset` 删除它。`/narrator status` 会同时提示当前 Web 呈现规则。
 
-## 子代理 / Agent Teams
+## 保留的旧能力
 
-子代理（subagent、teammate）**无法直接向用户提问**（DSH 限制）。所以 `children: report`（默认）时：
+- **不确定先问**：写到工作区外、安装/移除/切换插件、发布类工具、危险 shell 命令等命中后返回 `NARRATOR-GATE:`；根代理必须同回合成功询问用户后才放行。
+- **子代理**：`children: report` 时不可逆动作返回 `NARRATOR-CHILD-GATE:`，父代理被提醒先问用户。
+- **插话即停**：运行中的 agent 收到用户消息时取消当前 turn、重新投递，下回合说明中止并遵循最新指示。
 
-1. 子代理命中不可逆动作 → 被挡下，并被告知把"需要用户确认的决策"写进最终结果交回父代理；
-2. 父代理收到带 `NARRATOR-CHILD-GATE` 标记的结果时，会收到一条上下文提示：**先向用户确认再重试或调整计划**。
+## 安装与开发
 
-## 卸载
+从 [Releases](https://github.com/luckyzhou666/dsh-narrator/releases) 获取 `dsh-narrator-0.3.0.tgz`，或克隆本仓库到一个固定目录。发布包是标准 npm 格式，同时包含 host 入口（`lib/index.js`）和 Web 客户端入口（`lib/client.js`）。下列步骤以 DSH Desktop 的源码链接安装为例，请按实际安装目录调整路径：
 
-```bash
-dsh plugin --profile web remove dsh-narrator
+```powershell
+$checkout = "C:\path\to\dsh-narrator"
+$profile = "$HOME\.dsh\profiles\desktop"
+$link = Join-Path $profile "node_modules\dsh-narrator"
+
+# 如果目标位置是旧版实体目录而不是 junction，先完整移到备份位置。
+if ((Test-Path -LiteralPath $link) -and -not ((Get-Item -LiteralPath $link).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  $backup = "$checkout.old-" + (Get-Date -Format yyyyMMdd-HHmmss)
+  Move-Item -LiteralPath $link -Destination $backup
+}
+if (-not (Test-Path -LiteralPath $link)) {
+  New-Item -ItemType Junction -Path $link -Target $checkout | Out-Null
+}
+Get-Item -LiteralPath $link | Select-Object FullName, LinkType, Target
 ```
 
-然后在 Web **Plugins** 页确认 bundle 已移除；状态文件可手动删除：`$DSH_HOME/narrator/state.json`。
+然后在 profile 中完成三项配置：
 
----
+1. `package.json` 的依赖包含 `"dsh-narrator": "link:C:/path/to/dsh-narrator"`（或等效的本机包安装方式），并让 `bundles` 列表包含 `dsh-narrator`。
+2. 按上方「配置」示例设置 `ui-chat.foldedReplies: final`，并按需设置 `narrator` 开关。
+3. 完全重启一次 DSH Desktop，让宿主重新扫描包并让 Web 客户端加载新 bundle。只替换旧目录里的文件而不更新 junction 或安装版本时，可能继续加载旧实体包或缓存的客户端清单。
+
+包内的 `cordis.patch.yml` 是 DSH bundle 安装清单，用于声明插入 `narrator` 插件，不需要手工改它。
+
+本地校验（零运行时依赖，Node.js 22 及更新版本）：
+
+```powershell
+npm test
+npm pack --dry-run
+```
+
+发布包校验：
+
+```powershell
+npm pack
+$tgz = (Resolve-Path .\dsh-narrator-0.3.0.tgz).Path
+$scratch = Join-Path $env:TEMP ("narrator-smoke-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $scratch | Out-Null
+Push-Location $scratch
+npm init -y | Out-Null
+npm install --ignore-scripts --no-audit --no-fund $tgz
+node -e "import('dsh-narrator').then(host => console.log(Object.keys(host)))"
+Pop-Location
+```
+
+`dsh-narrator/client` 是浏览器端 Cordis 入口，由 DSH Web 客户端注入加载，不在 Node.js 中直接执行；它的注册、生命周期与样式作用域由 `npm test` 在测试宿主中验证。
+
+真实界面验收要点：执行中旁白应变为带内联「旁白」标签和主题强调色左边线的 13px/20px 过程行；工具照常继续；最终完成后只剩最终回答，且最终回答不重放过程流水账。展开已完成的过程区时，中间旁白仍以紧凑旁白样式显示，不被误当作最终回答。host 端在多数情况下可热重载，但包含 Web 客户端的新安装应以重启后验证为准。
+
+## 已知边界
+
+- 原生 DSH 的过程成员是过程组的兄弟 DOM；本插件使用 DSH 的稳定 data 标记、`data-slot` 与主题变量做样式，不替换聊天渲染器、不接管滚动/折叠逻辑，也不修改上游安装包。DSH 若改这些公开标记，需要同步调整 CSS。
+- 模型正文仍由模型生成。插件负责短旁白提示、硬门禁和有限兜底，不替模型捏造进度，也不逐 token 强插。预算耗尽后会放行以防死锁。
+- 只拦截根代理直接工具调用；子代理不要求逐工具旁白，最终报告返回父代理。
+- `maxNarrationDenials: 0` 或 `narration: false` 时只剩提示词或不注入提示词；客户端样式是独立的呈现层。
+- `quietTools` 是显式逃生口，延续旧语义同时绕过不可逆门禁。
 
 ## English quick start
 
-`dsh-narrator` is a host-only DeepSeek Harness bundle that makes an agent:
+`dsh-narrator@0.3.0` keeps the enforced visible-narration gate for DSH `>=0.3.0-rc.2` and adds a Web client presentation layer. Set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`; the client then styles only DSH-marked intermediate assistant process rows as compact muted commentary with a small label and accent rule, while the final answer stays unchanged and remains the only visible reply after the turn settles. The prompt asks for one short concrete sentence per action step, and explicitly keeps process narration out of the final report. The stylesheet targets only stable `data-*` contract attributes and inner wrappers, never hashed CSS-module classes or DSH's outer collapsing row. Retries remain bounded (`maxNarrationDenials`, default `2`) and event-log failures fail open. Run `npm test` in this directory for the 34-test zero-dependency suite.
 
-1. **narrate important actions** (file writes, commands, plugin changes, schedules, subagents) in one plain-language sentence before and after doing them;
-2. **ask instead of guessing** — irreversible calls are denied by `tools/pre-execute` until the model has asked the user via `ask_user_question` in the same turn;
-3. **follow your newest instruction** — a user message during a running turn cancels that turn and the next turn opens with a short "what was interrupted" notice.
-
-Install (DSH `>= 0.2.1-rc.2 < 0.3.0`):
-
-```bash
-dsh plugin --profile web add dsh-narrator
-# or from GitHub:
-dsh plugin --profile web add github:Chasterccj/dsh-narrator
-```
-
-Then enable the bundle in the Web **Plugins** page (restart once if needed), and manage it with `/narrator status | on | off | gate on|off | interrupt on|off | children report|soft|off | reset`.
-
-No network access, no runtime dependencies, no build step. Config and limitations are documented in the sections above.
+Attribution: this community derivative is based on `Chasterccj/dsh-narrator` 0.1.0 (MIT, Copyright (c) 2026 Chasterccj). The original license is retained; see `NOTICE.md` for details. Questions and bug reports about this derivative belong in `luckyzhou666/dsh-narrator`; issues about the original project remain with its original author.

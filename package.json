@@ -1,19 +1,27 @@
 {
   "name": "dsh-narrator",
-  "version": "0.1.0",
-  "description": "Plain-language narration, an uncertainty gate, and mid-run interruption policy for DeepSeek Harness agents.",
+  "version": "0.3.0",
+  "description": "Mandatory concise progress narration during execution, compact process-row presentation with a clean final answer, an irreversible-action gate, and mid-run interruption for DeepSeek Harness agents.",
   "type": "module",
   "license": "MIT",
-  "author": "Chasterccj",
+  "author": "luckyzhou666 (https://github.com/luckyzhou666)",
+  "contributors": [
+    "Chasterccj (https://github.com/Chasterccj)"
+  ],
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
     "narrator",
-    "agent-ux"
+    "agent-ux",
+    "visible-narration",
+    "progress-updates",
+    "process-commentary",
+    "compact-progress"
   ],
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -26,10 +34,11 @@
     "icon.svg",
     "README.md",
     "LICENSE",
+    "NOTICE.md",
     "CHANGELOG.md"
   ],
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0"
+    "dsh": ">=0.3.0-rc.2"
   },
   "scripts": {
     "test": "node --test",
@@ -37,15 +46,19 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Chasterccj/dsh-narrator.git"
+    "url": "git+https://github.com/luckyzhou666/dsh-narrator.git"
   },
-  "homepage": "https://github.com/Chasterccj/dsh-narrator#readme",
+  "homepage": "https://github.com/luckyzhou666/dsh-narrator#readme",
   "bugs": {
-    "url": "https://github.com/Chasterccj/dsh-narrator/issues"
+    "url": "https://github.com/luckyzhou666/dsh-narrator/issues"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
     }
   }
 }

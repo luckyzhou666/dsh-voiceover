@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.3.0 — Codex-style process narration
+
+- **Community derivative release**: first public distribution of this derivative
+  under `luckyzhou666/dsh-narrator`, based on `Chasterccj/dsh-narrator` 0.1.0.
+  The original MIT license and copyright notice are retained; contribution
+  history is recorded in `NOTICE.md`. The original upstream repository is kept
+  as the `upstream` Git remote, and its historical tags/releases are unchanged.
+- **New Web client entry** (`lib/client.js`, exported as `./client`):
+  DSH already marks intermediate assistant replies as turn-process members.
+  The client mounts one owned `<style>` through `ctx.effect` and turns only
+  those rows into compact, muted process commentary with an inline `旁白`
+  label and brand accent rule. Final answers never carry the process-member
+  marker and remain untouched. Theme text/brand tokens and the user's
+  font-size scale are reused.
+- **Resilient selectors and native-folding-safe layout**: DSH hashes its
+  CSS-module row classes and collapses finished process members with
+  `content-visibility` on the outer flow row. Every rule is therefore scoped
+  by stable `data-chat-flow-kind`, `data-turn-process-member="true"`,
+  `data-chat-group-part="response"` and `data-slot` attributes, and styles
+  only descendants of that row. The outer row is never given display,
+  margin, border or padding overrides, so collapsed narrations stay hidden.
+- **Clean final answer through native folding**: the documented profile
+  companion is `ui-chat.foldedReplies: final`. Running turns show compact
+  commentary; when the turn settles, intermediate replies fold with the
+  execution process and only the final report remains. The plugin does not
+  patch or replace DSH's built-in grouping code.
+- **Prompt tightened for commentary, not essays**: progress text should be
+  one short concrete sentence (at most two), use plain prose, avoid repeating
+  tool output, and stay out of the final no-tool-call report, which carries
+  conclusions, changes, and verification instead.
+- Client style ownership is HMR-safe: a refresh reuses the single style
+  element, a stale disposer cannot remove the newer generation's element,
+  and disposal is idempotent. Broken style mounting warns and never breaks
+  host loading.
+- `/narrator status`, plugin metadata, locale descriptions, README, and
+  packaging now describe the compact process presentation. No upstream DSH
+  file is modified and narration/gate/interruption behavior is preserved.
+- Rebuilt the zero-dependency test suite: 34 tests covering client bundle
+  registration/lifecycle/CSS scope (including guards against hashed class
+  selectors and outer-row layout), prompt contract, config, command,
+  incremental narration detection, batching, bounded fallback, fail-open,
+  irreversible gate, child reporting, and turn resets.
+
+## 0.2.0 — mandatory visible narration
+
+- **Fixed the silent-agent failure**: the old policy explicitly exempted
+  read-only actions and only changed a system prompt; nothing checked whether
+  the model actually wrote visible text. Narration is now required before
+  **every** root-level tool step and is enforced by `tools/pre-execute`.
+- Added `lib/narration.js`: reads committed session events through
+  `Session.readEvents`, keeps a per-agent cursor and latest-assistant cache,
+  accepts only substantive `text` blocks (hidden `reasoning` never counts),
+  and rejects a tool call only when its own assistant message has no visible
+  narration. An earlier step's narration never authorizes a later silent step.
+- Denials use the structured marker `NARRATOR-NO-NARRATION` and give the model
+  one-step recovery instructions: write a short commentary in the user's
+  language, then retry the tool in the same reply.
+- Parallel calls from one silent assistant message count as one attempt and
+  are denied together. Retries are bounded per turn by
+  `maxNarrationDenials` (default `2`); a stubborn model fails open after the
+  budget so a turn can never deadlock. Narration resets the budget, and every
+  new turn starts strict again. Event-log failures also fail open with a
+  warning.
+- `ask_user_question` stays callable without narration; configured
+  `quietTools` are respected explicitly. Subagents and nested programmatic
+  calls are not blocked by the root narration gate.
+- `/narrator status` now shows whether enforcement is active and the retry
+  budget; plugin metadata and package engine range updated for DSH 0.3.
+- Kept the uncertainty gate, mid-run interruption, persistent `/narrator`
+  overrides, and prompt fallback (`maxNarrationDenials: 0` or `narration: false`).
+- Added zero-dependency Node tests covering prompt, config, command, text
+  detection, incremental events, cold reloads, parallel batches, retry
+  exhaustion, turn resets, exemptions, and fail-open behavior.
+
 ## 0.1.0
 
 Initial release.
