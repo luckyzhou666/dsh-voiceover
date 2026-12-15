@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Narrator",
+    "title": "Voiceover",
     "description": "Enforced short visible narration before every tool step, shown as compact progress commentary inside the execution process; only the final report remains after completion. Includes an irreversible-action gate and mid-run interruption."
   }
 }

@@ -1,104 +1,124 @@
-# dsh-narrator ｜ 旁白 0.3.0
+# dsh-voiceover · 旁白 0.4.0
 
-> 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑的过程行留在执行链里；回合结束后只保留干净的最终汇报。
+> 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑过程行留在执行链里；回合结束后只保留干净的最终汇报。
 
-面向 DSH `0.3.0-rc.2` 及更新版本。零运行时依赖、无需构建；0.3.0 在 0.2.0 的强制门禁之上新增 Web 客户端呈现层。不修改任何上游 DSH 文件。
+[![CI](https://github.com/luckyzhou666/dsh-voiceover/actions/workflows/ci.yml/badge.svg)](https://github.com/luckyzhou666/dsh-voiceover/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-voiceover.svg)](https://www.npmjs.com/package/dsh-voiceover)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## 来源、署名与许可
+> **新名字：`dsh-voiceover`。** 这是原社区衍生版 `dsh-narrator 0.3.0` 的延续。npm 上的 `dsh-narrator` 是原作者的项目，为避免重名和混淆，本衍生版从 0.4.0 起使用独立包名、独立仓库和独立发布线；原来的 `/narrator` 命令和既有配置键继续兼容。
 
-这是发布在 [`luckyzhou666/dsh-narrator`](https://github.com/luckyzhou666/dsh-narrator) 的社区衍生版，基于原作者 Chasterccj 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0`。上游采用 MIT License，允许修改、再分发与商用；本仓库保留原始 LICENSE 与版权声明，并在 [NOTICE.md](NOTICE.md) 中明确标注原作品、衍生修改与维护者。0.2.0 和 0.3.0 的改动由衍生版维护者完成，不代表原作者背书。
+面向 DSH `0.3.0-rc.2` 及更新版本。零运行时依赖、无需构建；host 负责强制旁白门禁，Web 客户端负责过程呈现，不修改任何上游 DSH 文件。
 
-## 0.3.0：从“大段回复”变为过程旁白
+## 效果预览
 
-问题不在文案，而在 DSH 的呈现默认值：`ui-chat` 的 `foldedReplies` 默认是 `all`，所以每个工具调用前的助手正文都被当成独立最终回复，以 14px/24px 正文、16px 段距完整展开，看起来就是一长串汇报。
+下面三张图来自独立隔离环境中真实运行的 DSH 界面会话，不是合成示意图：模型用只读工具完成一个多步核验任务，所有旁白都是它在执行过程中真实输出的正文。成图只裁剪了界面内容区，未改动旁白文字或界面。
 
-0.3.0 用两个职责清晰的部分解决：
+**1. 执行中：一句短旁白后立刻继续工具步骤**
+
+![执行中的紧凑旁白与工具调用](docs/assets/01-running.png)
+
+**2. 回合完成：旁白随过程收起，只剩最终答复**
+
+![回合完成后只显示最终回答](docs/assets/02-completed.png)
+
+**3. 展开过程：旁白作为标签行嵌在思考与工具之间**
+
+![展开后的过程旁白](docs/assets/03-expanded.png)
+
+### 为什么它现在真的有旁白
+
+问题不在文案，而在执行层的两个缺口：旧版只在提示词里“建议”模型说明，并且明确豁免只读动作；而 DSH 默认把每条带工具调用的正文都当独立回复展示。0.4.0 同时解决 **行为** 与 **呈现**：
 
 | 层 | 行为 |
 | --- | --- |
-| **原生折叠（DSH 提供）** | profile 给 `@deepseek-ai/dsh-client-ui-chat` 设置 `foldedReplies: final`。运行中的回合保持过程展开；完成后只保留最后一个无工具调用的最终回答，中间旁白随过程折叠。 |
-| **客户端过程样式（本插件）** | Web 客户端只选中同时带有 `data-chat-flow-kind="assistant-step"`、`data-turn-process-member="true"`、`data-chat-group-part="response"` 的行。它们本来就属于 DSH 的执行过程，只是 DOM 上是过程组的兄弟行；本插件只改其**内部包装层**，把排版改为 13px/20px 次要文本、品牌色细左边线和内联的小号「旁白」标签，视觉上收进思考/工具调用链。最终回答不带过程成员标记，样式完全不碰它。 |
+| **强制契约（host）** | 历史之后注入短旁白规则。根代理每个工具步骤都必须先在**同一条回复**里输出可见正文，否则该批工具被暂缓，并提示模型补一句后立刻重试。 |
+| **有上限的兜底** | 默认连续拦截 2 次；补上旁白即清零，新回合同样从严格计数开始。预算用完后放行并记警告，防死锁；`ask_user_question` 始终可调用。 |
+| **原生折叠（DSH）** | 宿主 `ui-chat` 使用 `foldedReplies: final`。运行中过程保持展开；完成后只保留最后一个不带工具调用的回答。 |
+| **紧凑过程行（本插件 Web 端）** | 只选中 DSH 原生标记为过程成员的中间助手正文，把排版改为 13px/20px 次要文本、细强调线和小号「旁白」标签；最终回答不带该标记，完全不碰。 |
 
-显示效果：
+> `foldedReplies: final` 是 `ui-chat` 的配置，插件不偷偷改写其他插件配置。未设置时旁白门禁和紧凑行仍生效，但完成后中间回复会按 DSH 默认全部展示；要获得上图完整效果，请按下方配置。
 
-- **执行中**：步骤之间是一行或几行紧凑的小字旁白，随后是工具调用行，不再出现一串大号“小作文回复”。
-- **完成后**：原生折叠收起中间旁白与工具过程；最终汇报独立显示，内容只讲结论、改动和验证。
-- **主题/字号**：沿用 DSH 的 secondary 文本色、字号变量与用户字号缩放，浅色和深色主题均可读。
-- **不依赖哈希类名**：DSH 的流式行带 CSS Modules 哈希类名（不同构建会变化），因此选择器只使用稳定的 `data-*` 契约属性和 `data-slot="conversation.chat.node"`，不依赖 `.flowItem` 等实现细节。
-- **不干扰原生折叠**：DSH 通过外层的 `content-visibility` 收起已完成回合的过程成员；本插件不改外层的 `display`、边距或边框，只装饰其内部节点，所以完成后旁白随原生过程一起消失，最后一条回答保持原样。
-- **热重载**：客户端通过 `ctx.effect` 挂载并清理单个 `<style>`；每次挂载带新 owner token，旧一代的延迟 dispose 不会误删新一代样式。
+## 为什么不是“再写强一点的提示词”
 
-> `foldedReplies: final` 必须由 profile 提供，插件不私自改写别的插件配置。未设该项时样式仍可生效于显式过程成员，但完成后中间回复仍按 DSH 默认全部展示；使用 0.3.0 的完整效果时请在 profile 中设为 `final`。
+检查旧实现时会看到三个独立原因：
 
-## 为什么 0.1.0 没效果，以及 0.2.0 补了什么
+1. **提示词太软**：旧版只要求“重要动作”旁白，读文件、搜索、检查被明确豁免，而这些占了执行步骤的大多数。
+2. **没有执行层保证**：模型完全可以在思考后只发工具调用。旧版没有检查“这一步到底有没有可见正文”。
+3. **呈现不对**：正文即使出现，也被 DSH 默认当作完整回复铺开，看起来是一串小作文，而不是过程旁白。
 
-1. **旧提示词允许不旁白**：只要求“重要动作”，还明确写 `Do not narrate read-only actions`；读、搜、查、测几乎全被豁免。
-2. **旧版没有执行层保证**：`tools/pre-execute` 只看不可逆动作，从不检查模型是否真的写了正文。
-3. **本机曾把旁白关掉**：desktop profile 的 narrator 行曾设置 `narration: false`；现已为 `true`。
-4. **0.2.0 加了硬门禁**：每个根级工具调用前必须有可见文本，否则暂缓并让模型补说；连续静默有次数上限，防死锁。
-5. **0.3.0 修呈现和篇幅**：强制有旁白还不够，换成短句过程旁白、随执行链展示、最终汇报不混入过程日志。
+0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型正文。
 
-## 强制旁白如何工作
+## 安装
 
-| 层 | 机制 |
-| --- | --- |
-| **短而可见的提示** | `systemPrompt.context` 固定在历史之后注入：含工具调用的回复必须在**同一条回复**里先写普通正文。通常一句话、最多两句，不用标题、不复述工具输出。最终无工具调用的回答是唯一最终汇报，不重放过程旁白。隐藏 `reasoning` 不算正文。 |
-| **硬门禁** | `tools/pre-execute` 用 `Session.readEvents()` 增量读取，检查当前 `assistant/message` 是否至少有一个实质 `type:'text'` 块；没有就拒绝，原因以 `NARRATOR-NO-NARRATION:` 开头。 |
-| **一步恢复** | 拒绝原因要求模型先写短旁白，再**在同一条回复里重新调用**刚才的工具；只写旁白而不重试会结束本轮，任务仍未完成。 |
-| **有上限的兜底** | 同一静默 assistant 消息里的并行调用算一次尝试并一起拒绝；连续达到 `maxNarrationDenials`（默认 2）后放行并记一次警告；补上正文即清零，新回合重新严格计数。 |
-| **低误伤** | `ask_user_question` 始终可调用；`quietTools` 可显式豁免；子代理和 `run_code` 嵌套调用不受根旁白门禁影响；事件读取/门禁内部异常 fail-open。 |
+### 方式一：DSH 插件页（推荐）
 
-旁白是模型真实输出的正文，保存在会话事件中，不是插件伪造的日志，也不改写模型的正文内容。客户端只改变过程行的 CSS 呈现。
+在 DeepSeek Harness 的插件页选择添加插件，输入包名：
 
-## 判定细节
+```text
+dsh-voiceover
+```
 
-- 只检查**根代理直接发起**的工具调用。
-- 每次看当前这一步的 `assistant/message`，不拿上一步旁白放行下一步。
-- `text` 去掉空白后至少有 2 个 Unicode 字母或数字；纯标点、emoji、零宽字符、`reasoning` / `tool-call` 都不算。
-- `assistant/message` 先提交，随后才执行 `tool/call`，所以 pre-execute 能读到同一步正文。
-- 客户端样式仅按 DSH 给出的过程标记选中，不根据文本关键词、长度或自建轮询猜测哪条是旁白。
+### 方式二：命令行按包名安装
 
-## 配置
+先安装官方 npm 包 `dsh-voiceover`，再重启 DSH 使插件与 Web 客户端进入同一代加载状态：
 
-profile 的 `cordis.patch.yml`：
+```powershell
+dsh plugin --profile desktop add dsh-voiceover
+```
+
+把 `desktop` 换成你实际使用的 profile 名。`dsh plugin` 会把参数转发给 profile 目录里的包管理器；也可以直接使用 pnpm：
+
+```powershell
+pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
+```
+
+离线场景可从 [Releases](https://github.com/luckyzhou666/dsh-voiceover/releases) 下载 `dsh-voiceover-0.4.0.tgz`，再用 `dsh plugin --profile desktop add <tgz 的本地路径>` 或 `pnpm add <路径>` 安装。
+
+安装后确认 profile 清单包含两项：
+
+1. `package.json` 的依赖含 `"dsh-voiceover": "<版本>"`，`dsh.profile.bundles` 含 `"dsh-voiceover"`；包内 `cordis.patch.yml` 是 bundle 安装清单，负责启用 host 插件。
+2. 配置 `ui-chat.foldedReplies: final`，并按需启用旁白门禁：
 
 ```yaml
+# cordis.patch.yml
 - id: ui-chat
   name: "@deepseek-ai/dsh-client-ui-chat"
   config:
     transcriptView: standard
     foldedReplies: final       # 完成后只显示最终回答；运行中过程保持可见
 
-- id: narrator
-  name: dsh-narrator
+- id: narrator                  # 兼容旧配置的稳定实例 id
+  name: dsh-voiceover            # 0.4.0 起的包名
   config:
-    narration: true            # 注入短旁白策略并启用旁白门禁
-    maxNarrationDenials: 2     # 每回合最多连续拦截的静默尝试数；0..10，0 = 仅提示词
-    gate: true                 # 不可逆动作先问用户才放行
-    interrupt: true            # 执行中用户发消息则取消当前 turn 并改向
-    children: report           # 子代理不可逆动作：report | soft | off
-    importantTools: []         # 仅活动描述/兼容旧配置；旁白覆盖所有工具
-    quietTools: []             # 豁免工具名通配，例如 ["todo_*"]
-    irreversibleBash: []       # 额外不可逆命令正则
-    workspaceRoot: ""          # 空 = 会话 cwd；工作区外写入视为不可逆
+    narration: true              # 提示词 + 执行前硬门禁
+    maxNarrationDenials: 2       # 连续静默最多拦 2 次；0..10，0 = 仅提示词
+    gate: true                   # 不可逆动作先问用户才放行
+    interrupt: false             # 可选：执行中用户插话则取消并改向
+    children: report             # 子代理不可逆动作：report | soft | off
+    quietTools: []               # 显式豁免的工具名通配，例如 ["todo_*"]
 ```
 
-`foldedReplies` 属于 `ui-chat`，不是 narrator 的 config 字段。客户端样式没有额外开关：插件启用即有，禁用或卸载时随 `ctx.effect` 清理。
+从 0.3.0 的本地源码链接升级时：把旧 profile 的依赖键、bundles 条目和 `cordis.patch.yml` 里的插件 `name` 从 `dsh-narrator` 改为 `dsh-voiceover`，重新建立包链接或直接安装 npm 正式包，然后完全重启 DSH。旧 `/narrator` 命令、状态目录和规则标记保持不变，不需要迁移会话数据。
+
+## 配置参考
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `narration` | `true` | 强制可见短旁白：提示词 + 执行前门禁 |
-| `maxNarrationDenials` | `2` | 连续静默拦截上限；旁白恢复与新回合重置 |
-| `gate` | `true` | 不可逆动作需同回合先 `ask_user_question` |
-| `interrupt` | `true` | 用户插话取消当前 turn 并遵循最新指示 |
-| `children` | `report` | `report` 让子代理把被挡决策交回父代理；`soft`/`off` 不挡 |
-| `quietTools` | `[]` | 豁免旁白与不可逆门禁的工具名通配 |
-| `workspaceRoot` | `""` | 工作区根；空则用会话 cwd |
+| `maxNarrationDenials` | `2` | 同一回合连续静默拦截上限；旁白恢复或新回合自动清零 |
+| `gate` | `true` | 不可逆动作需同回合先 `ask_user_question` 才放行 |
+| `interrupt` | `false` | 执行中用户插话时取消当前 turn 并遵循最新指示 |
+| `children` | `report` | 子代理遇到不可逆动作时把决策交回父代理；`soft`/`off` 不挡 |
+| `importantTools` | `[]` | 兼容旧配置，仅影响活动描述；旁白覆盖所有根级工具 |
+| `quietTools` | `[]` | 显式豁免旁白与不可逆门禁的工具名通配 |
+| `irreversibleBash` | `[]` | 额外不可逆 shell 命令正则 |
+| `workspaceRoot` | `""` | 空则使用会话 cwd；工作区外写入视为不可逆 |
 
-## `/narrator` 命令
+### 命令
 
 ```text
-/narrator status                         # 当前值、来源、强制门禁、拦截预算与过程呈现
+/narrator status                         # 当前值、配置来源、强制门禁与过程呈现状态
 /narrator on | off                       # 同时切换旁白 / 先问 / 插话即停
 /narrator narration on|off               # 只切旁白（提示词 + 门禁）
 /narrator gate on|off                    # 只切不可逆确认
@@ -107,77 +127,71 @@ profile 的 `cordis.patch.yml`：
 /narrator reset                          # 清除命令覆盖，回到配置默认值
 ```
 
-命令覆盖存于 `$DSH_HOME/narrator/state.json`，只存显式切换过的键；`reset` 删除它。`/narrator status` 会同时提示当前 Web 呈现规则。
+`/narrator` 是兼容旧版的稳定命令名；`status` 首行会标明 `Voiceover / dsh-voiceover`。命令覆盖存于 `$DSH_HOME/narrator/state.json`，只保存显式切换过的键，`reset` 清除覆盖。
+
+## 怎样判定“这一步说了旁白”
+
+- 只检查**根代理直接发起**的每次工具调用；`run_code` 嵌套调用、子代理和 `ask_user_question` 不要求逐条旁白。
+- 门禁只认当前这一步 `assistant/message` 里实质的 `type:'text'` 正文。至少含两个 Unicode 字母或数字；空白、标点、emoji、零宽字符、隐藏的 `reasoning` 以及 `tool-call` 参数都不算。
+- 每次都看当前 assistant 消息，不拿上一步的旁白替下一步放行。同一条静默消息里的并行调用共用一次决定和一次重试预算。
+- DSH 先提交 assistant 消息再执行工具；门禁在 `tools/pre-execute` 通过 `Session.readEvents()` 读取当前事件。事件读取或内部检查出错时 fail-open 并记警告，不阻断主任务。
+- 拒绝原因以 `NARRATOR-NO-NARRATION` 标识，要求模型先写一句短旁白，再在同一回复里重试刚才的工具。只写旁白不重试会提前结束回合。
+- 达到 `maxNarrationDenials` 上限后会放行一次并告警，防模型固执导致死锁。因此它是强约束，不是绝对强制每个 token 都先经过正文。
+
+## 界面是怎样工作的
+
+- DSH 给过程成员提供稳定标记：`data-chat-flow-kind="assistant-step"`、`data-turn-process-member="true"`、`data-chat-group-part="response"`，内层还有 `data-slot="conversation.chat.node"`。这些是选择器唯一依赖的结构，不使用会随构建变化的 CSS Modules 哈希类名。
+- 客户端只改变这些过程行的**内部包装层**：次要文本色、内联小号「旁白」标签、细主题强调线、紧凑间距。最终回答没有过程成员标记，完全保持原生排版。
+- 不覆盖外层流项的 `display`、边距、边框或 padding，所以 DSH 的 `content-visibility` 仍能原生折叠已完成过程，完成后不会留下“幽灵旁白”。
+- 样式通过 `ctx.effect` 安装并回收单个 `<style data-dsh-voiceover="process-narration">`，带 owner token：热刷新复用同一节点，旧一代延迟清理不会误删新样式，卸载幂等；样式异常仅告警，不影响 host 执行。
+- Web 入口在 `lib/client.js`，不需要构建。浏览器端由浏览器模块加载器 `window.__ModuleLoader__.load({ id: 'dsh-voiceover', ... })` 注册，不能在 Node.js 里直接 `import('dsh-voiceover/client')`。
+
+更细的时序、模块地图与边界见 [架构文档](docs/architecture.md)。
 
 ## 保留的旧能力
 
-- **不确定先问**：写到工作区外、安装/移除/切换插件、发布类工具、危险 shell 命令等命中后返回 `NARRATOR-GATE:`；根代理必须同回合成功询问用户后才放行。
-- **子代理**：`children: report` 时不可逆动作返回 `NARRATOR-CHILD-GATE:`，父代理被提醒先问用户。
-- **插话即停**：运行中的 agent 收到用户消息时取消当前 turn、重新投递，下回合说明中止并遵循最新指示。
+- **不确定先问**：写到工作区外、安装/移除/切换插件、发布类工具、危险 shell 命令等命中后以 `NARRATOR-GATE` 拦截；根代理需同回合成功询问用户才放行。
+- **子代理交回决策**：`children: report` 时子代理的不可逆动作以 `NARRATOR-CHILD-GATE` 转交父代理处理。
+- **插话即停**：开启 `interrupt` 后，运行中收到用户消息会取消当前 turn 并重新投递；新回合说明中止并服从最新指示。
 
-## 安装与开发
+## 本地开发与验证
 
-从 [Releases](https://github.com/luckyzhou666/dsh-narrator/releases) 获取 `dsh-narrator-0.3.0.tgz`，或克隆本仓库到一个固定目录。发布包是标准 npm 格式，同时包含 host 入口（`lib/index.js`）和 Web 客户端入口（`lib/client.js`）。下列步骤以 DSH Desktop 的源码链接安装为例，请按实际安装目录调整路径：
+需要 Node.js 22+、DSH `0.3.0-rc.2`+。无需编译，运行时零第三方依赖。
 
 ```powershell
-$checkout = "C:\path\to\dsh-narrator"
-$profile = "$HOME\.dsh\profiles\desktop"
-$link = Join-Path $profile "node_modules\dsh-narrator"
-
-# 如果目标位置是旧版实体目录而不是 junction，先完整移到备份位置。
-if ((Test-Path -LiteralPath $link) -and -not ((Get-Item -LiteralPath $link).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-  $backup = "$checkout.old-" + (Get-Date -Format yyyyMMdd-HHmmss)
-  Move-Item -LiteralPath $link -Destination $backup
-}
-if (-not (Test-Path -LiteralPath $link)) {
-  New-Item -ItemType Junction -Path $link -Target $checkout | Out-Null
-}
-Get-Item -LiteralPath $link | Select-Object FullName, LinkType, Target
+npm test                 # 34 项自动化测试，覆盖 gate、提示词、配置、命令、客户端 VM 与 CSS 安全断言
+npm pack --dry-run       # 核对发布文件与打包清单
+npm pack                 # 生成 dsh-voiceover-0.4.0.tgz
+npm run pack:check
 ```
 
-然后在 profile 中完成三项配置：
-
-1. `package.json` 的依赖包含 `"dsh-narrator": "link:C:/path/to/dsh-narrator"`（或等效的本机包安装方式），并让 `bundles` 列表包含 `dsh-narrator`。
-2. 按上方「配置」示例设置 `ui-chat.foldedReplies: final`，并按需设置 `narrator` 开关。
-3. 完全重启一次 DSH Desktop，让宿主重新扫描包并让 Web 客户端加载新 bundle。只替换旧目录里的文件而不更新 junction 或安装版本时，可能继续加载旧实体包或缓存的客户端清单。
-
-包内的 `cordis.patch.yml` 是 DSH bundle 安装清单，用于声明插入 `narrator` 插件，不需要手工改它。
-
-本地校验（零运行时依赖，Node.js 22 及更新版本）：
+`prepublishOnly` 会在 `npm publish` 前重跑全部测试。发布包校验：
 
 ```powershell
-npm test
-npm pack --dry-run
-```
-
-发布包校验：
-
-```powershell
-npm pack
-$tgz = (Resolve-Path .\dsh-narrator-0.3.0.tgz).Path
-$scratch = Join-Path $env:TEMP ("narrator-smoke-" + [guid]::NewGuid())
+$tgz = (Resolve-Path .\dsh-voiceover-0.4.0.tgz).Path
+$scratch = Join-Path $env:TEMP ("voiceover-smoke-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Push-Location $scratch
 npm init -y | Out-Null
 npm install --ignore-scripts --no-audit --no-fund $tgz
-node -e "import('dsh-narrator').then(host => console.log(Object.keys(host)))"
+node -e "import('dsh-voiceover').then(host => console.log(Object.keys(host)))"
 Pop-Location
 ```
 
-`dsh-narrator/client` 是浏览器端 Cordis 入口，由 DSH Web 客户端注入加载，不在 Node.js 中直接执行；它的注册、生命周期与样式作用域由 `npm test` 在测试宿主中验证。
-
-真实界面验收要点：执行中旁白应变为带内联「旁白」标签和主题强调色左边线的 13px/20px 过程行；工具照常继续；最终完成后只剩最终回答，且最终回答不重放过程流水账。展开已完成的过程区时，中间旁白仍以紧凑旁白样式显示，不被误当作最终回答。host 端在多数情况下可热重载，但包含 Web 客户端的新安装应以重启后验证为准。
+测试直接执行 host 模块，并用最小 DOM/Cordis 夹具执行浏览器入口，验证样式作用域、生命周期、标签与版本；真实浏览器验收则需 DSH Desktop 中跑一轮多工具任务（本 README 的截图即来自该流程）。修改 CSS 后要重新打包/发布并重启宿主，旧客户端缓存不会自动热换整代 bundle。
 
 ## 已知边界
 
-- 原生 DSH 的过程成员是过程组的兄弟 DOM；本插件使用 DSH 的稳定 data 标记、`data-slot` 与主题变量做样式，不替换聊天渲染器、不接管滚动/折叠逻辑，也不修改上游安装包。DSH 若改这些公开标记，需要同步调整 CSS。
-- 模型正文仍由模型生成。插件负责短旁白提示、硬门禁和有限兜底，不替模型捏造进度，也不逐 token 强插。预算耗尽后会放行以防死锁。
-- 只拦截根代理直接工具调用；子代理不要求逐工具旁白，最终报告返回父代理。
-- `maxNarrationDenials: 0` 或 `narration: false` 时只剩提示词或不注入提示词；客户端样式是独立的呈现层。
-- `quietTools` 是显式逃生口，延续旧语义同时绕过不可逆门禁。
+- 模型正文仍由模型生成，篇幅有正常波动。插件负责短旁白规则、硬门禁和有限兜底，不造旁白也不逐 token 注入。
+- 只约束根代理直接工具调用；子代理不逐工具向最终用户旁白，而是把结果交回父代理。
+- `maxNarrationDenials: 0`、`narration:false`、显式 `quietTools` 或预算耗尽时会放行；客户端样式是独立的呈现层。
+- DSH 若未来重命名上述 data 契约或原生折叠语义改变，需要同步更新客户端选择器和测试；本包未修改也不绑定 DSH 安装目录。
+- 屏幕阅读器读到的是原生消息流与「旁白」标签；样式不会改变会话事件内容或历史可导出性。
 
 ## English quick start
 
-`dsh-narrator@0.3.0` keeps the enforced visible-narration gate for DSH `>=0.3.0-rc.2` and adds a Web client presentation layer. Set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`; the client then styles only DSH-marked intermediate assistant process rows as compact muted commentary with a small label and accent rule, while the final answer stays unchanged and remains the only visible reply after the turn settles. The prompt asks for one short concrete sentence per action step, and explicitly keeps process narration out of the final report. The stylesheet targets only stable `data-*` contract attributes and inner wrappers, never hashed CSS-module classes or DSH's outer collapsing row. Retries remain bounded (`maxNarrationDenials`, default `2`) and event-log failures fail open. Run `npm test` in this directory for the 34-test zero-dependency suite.
+`dsh-voiceover@0.4.0` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report. The legacy `/narrator` command remains available. Run `npm test` for the 34-test zero-dependency suite.
 
-Attribution: this community derivative is based on `Chasterccj/dsh-narrator` 0.1.0 (MIT, Copyright (c) 2026 Chasterccj). The original license is retained; see `NOTICE.md` for details. Questions and bug reports about this derivative belong in `luckyzhou666/dsh-narrator`; issues about the original project remain with its original author.
+## 来源、署名与许可
+
+本项目是 MIT 许可下的社区衍生版，基于原作者 **Chasterccj** 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0`；原 `LICENSE` 与版权声明原样保留，详见 [NOTICE.md](NOTICE.md)。0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布由衍生版维护者 **luckyzhou666** 完成，不代表原作者背书。原版仓库和 npm 包不属于本项目；本衍生版的代码、问题反馈与发布见 [`luckyzhou666/dsh-voiceover`](https://github.com/luckyzhou666/dsh-voiceover)。

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.4.0 — dsh-voiceover
+
+- **Independent public identity**: renamed the community derivative from
+  `dsh-narrator` to **`dsh-voiceover`**, with a matching repository, npm
+  package, bundle manifest, module id, style ownership marker and diagnostics.
+  The npm name `dsh-narrator` belongs to the original project; this derivative
+  remains based on `Chasterccj/dsh-narrator` 0.1.0 under the same MIT license
+  and attribution. The legacy `/narrator` command and `$DSH_HOME/narrator`
+  state location stay compatible.
+- **Rename-safe UI lifecycle**: the style element now uses
+  `dsh-voiceover-process-style` and `data-dsh-voiceover="process-narration"`,
+  so an older generation carrying the previous ownership marker is cleaned up
+  rather than mistaken for the current client's style.
+- **Real screenshots on the README**: added three unretouched run captures —
+  running tools with compact commentary, the settled answer-only view, and an
+  expanded process showing narration rows between reasoning and tools.
+- **Installation and release docs**: npm by-name install, Web plugin-page
+  install, legacy source-link migration, `foldedReplies: final`, local archive
+  fallback and release verification. Added `prepublishOnly` so publishing runs
+  the complete suite.
+- **Packaging**: publish configuration is explicit (`public`), published files
+  include `docs/assets` and `NOTICE.md`; implementation, tests and docs are
+  aligned on `dsh-voiceover@0.4.0`. No behavior change to the narration gate or
+  compact presentation.
+
 ## 0.3.0 — Codex-style process narration
 
 - **Community derivative release**: first public distribution of this derivative

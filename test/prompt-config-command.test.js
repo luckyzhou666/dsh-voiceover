@@ -54,7 +54,7 @@ test('prompt requires short in-process narration while keeping the final report 
 test('prompt switches and cache-safe section format are retained', () => {
   assert.equal(buildPromptText({ narration: false, gate: false, interrupt: false }), '')
   const all = buildPromptText({ narration: true, gate: true, interrupt: true })
-  assert.ok(all.startsWith('## dsh-narrator policy'))
+  assert.ok(all.startsWith('## dsh-voiceover policy'))
   assert.match(all, /^1\. Visible process narration/m)
   assert.match(all, /^2\. Ask instead of guessing/m)
   assert.match(all, /^3\. Gated irreversible actions/m)
@@ -76,7 +76,7 @@ test('/narrator status reports enforcement and compact client presentation', () 
 
 test('/narrator toggles persist only explicit overrides and reset clears them', () => {
   const previous = process.env.DSH_HOME
-  const temporary = mkdtempSync(join(tmpdir(), 'dsh-narrator-test-'))
+  const temporary = mkdtempSync(join(tmpdir(), 'dsh-voiceover-test-'))
   process.env.DSH_HOME = temporary
   try {
     const runtime = makeRuntime()

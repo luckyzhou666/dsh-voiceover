@@ -1,6 +1,6 @@
 {
-  "name": "dsh-narrator",
-  "version": "0.3.0",
+  "name": "dsh-voiceover",
+  "version": "0.4.0",
   "description": "Mandatory concise progress narration during execution, compact process-row presentation with a clean final answer, an irreversible-action gate, and mid-run interruption for DeepSeek Harness agents.",
   "type": "module",
   "license": "MIT",
@@ -11,6 +11,8 @@
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
+    "dsh-voiceover",
+    "voiceover",
     "narrator",
     "agent-ux",
     "visible-narration",
@@ -30,6 +32,7 @@
   "files": [
     "lib",
     "locale",
+    "docs/assets",
     "cordis.patch.yml",
     "icon.svg",
     "README.md",
@@ -42,15 +45,19 @@
   },
   "scripts": {
     "test": "node --test",
-    "pack:check": "npm pack --dry-run"
+    "pack:check": "npm pack --dry-run",
+    "prepublishOnly": "npm test"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/luckyzhou666/dsh-narrator.git"
+    "url": "git+https://github.com/luckyzhou666/dsh-voiceover.git"
   },
-  "homepage": "https://github.com/luckyzhou666/dsh-narrator#readme",
+  "homepage": "https://github.com/luckyzhou666/dsh-voiceover#readme",
   "bugs": {
-    "url": "https://github.com/luckyzhou666/dsh-narrator/issues"
+    "url": "https://github.com/luckyzhou666/dsh-voiceover/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dsh": {
     "bundle": {

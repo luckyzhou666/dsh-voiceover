@@ -44,7 +44,8 @@ function loadClient() {
 }
 
 test('manifest exposes the Web client bundle without changing the host entry', () => {
-  assert.equal(manifest.version, '0.3.0')
+  assert.equal(manifest.name, 'dsh-voiceover')
+  assert.equal(manifest.version, '0.4.0')
   assert.equal(manifest.exports['.'], './lib/index.js')
   assert.equal(manifest.exports['./client'], './lib/client.js')
   assert.equal(manifest.main, 'lib/index.js')
@@ -55,8 +56,8 @@ test('manifest exposes the Web client bundle without changing the host entry', (
 
 test('client registers as a side-effect-only Cordis plugin', () => {
   const { entry, exports } = loadClient()
-  assert.equal(entry.id, 'dsh-narrator')
-  assert.equal(exports.name, 'dsh-narrator')
+  assert.equal(entry.id, 'dsh-voiceover')
+  assert.equal(exports.name, 'dsh-voiceover')
   assert.equal(Array.isArray(exports.inject), true)
   assert.equal(exports.inject.length, 0)
   assert.equal(typeof exports.apply, 'function')
@@ -68,13 +69,13 @@ test('apply mounts one owned style tag through ctx.effect', () => {
   const labels = []
   const ctx = { effect(callback, label) { labels.push(label); disposers.push(callback()); return () => disposers.at(-1)() } }
   exports.apply(ctx)
-  assert.deepEqual(labels, ['dsh-narrator: compact process narration'])
+  assert.deepEqual(labels, ['dsh-voiceover: compact process narration'])
   assert.equal(disposers.length, 1)
   assert.equal(styles.size, 1)
-  const style = styles.get('dsh-narrator-process-style')
+  const style = styles.get('dsh-voiceover-process-style')
   assert.equal(style.tagName, 'STYLE')
-  assert.equal(style.attributes['data-dsh-narrator'], 'process-narration')
-  assert.match(style.textContent, /dsh-narrator 0\.3\.0/)
+  assert.equal(style.attributes['data-dsh-voiceover'], 'process-narration')
+  assert.match(style.textContent, /dsh-voiceover 0\.4\.0/)
   disposers[0]()
   assert.equal(styles.size, 0)
 })
@@ -82,7 +83,7 @@ test('apply mounts one owned style tag through ctx.effect', () => {
 test('CSS targets only inner wrappers of intermediate process-member responses via stable attributes', () => {
   const { exports, styles } = loadClient()
   exports.apply({})
-  const css = styles.get('dsh-narrator-process-style').textContent
+  const css = styles.get('dsh-voiceover-process-style').textContent
   const prefix = '[data-chat-flow-kind="assistant-step"][data-turn-process-member="true"][data-chat-group-part="response"]'
   const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]+)\}/g)]
   assert.ok(rules.length >= 7, 'expected the complete compact-narration stylesheet')
@@ -109,7 +110,7 @@ test('CSS targets only inner wrappers of intermediate process-member responses v
 test('stylesheet never lays out the native outer row that DSH collapses', () => {
   const { exports, styles } = loadClient()
   exports.apply({})
-  const css = styles.get('dsh-narrator-process-style').textContent.replace(/\/\*[\s\S]*?\*\//g, '')
+  const css = styles.get('dsh-voiceover-process-style').textContent.replace(/\/\*[\s\S]*?\*\//g, '')
   const prefix = '[data-chat-flow-kind="assistant-step"][data-turn-process-member="true"][data-chat-group-part="response"]'
   for (const [, selectorList] of css.matchAll(/([^{}]+)\{[^{}]+\}/g)) {
     for (const selector of selectorList.split(',').map(value => value.trim()).filter(Boolean)) {
@@ -123,11 +124,11 @@ test('a hot-reloaded generation cannot remove the style owned by the newer one',
   const first = []
   const second = []
   exports.apply({ effect(callback) { first.push(callback()) } })
-  const original = styles.get('dsh-narrator-process-style')
+  const original = styles.get('dsh-voiceover-process-style')
   const owner1 = original.dataset.narratorOwner
   exports.apply({ effect(callback) { second.push(callback()) } })
   assert.equal(styles.size, 1)
-  assert.equal(styles.get('dsh-narrator-process-style'), original)
+  assert.equal(styles.get('dsh-voiceover-process-style'), original)
   assert.notEqual(original.dataset.narratorOwner, owner1)
   first[0]()
   assert.equal(styles.size, 1, 'stale disposer must leave the new style in place')
