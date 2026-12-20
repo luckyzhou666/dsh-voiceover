@@ -1,4 +1,4 @@
-# dsh-voiceover · 旁白 0.4.0
+# dsh-voiceover · 旁白 0.4.1
 
 > 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑过程行留在执行链里；回合结束后只保留干净的最终汇报。
 
@@ -35,6 +35,7 @@
 | **强制契约（host）** | 历史之后注入短旁白规则。根代理每个工具步骤都必须先在**同一条回复**里输出可见正文，否则该批工具被暂缓，并提示模型补一句后立刻重试。 |
 | **有上限的兜底** | 默认连续拦截 2 次；补上旁白即清零，新回合同样从严格计数开始。预算用完后放行并记警告，防死锁；`ask_user_question` 始终可调用。 |
 | **原生折叠（DSH）** | 宿主 `ui-chat` 使用 `foldedReplies: final`。运行中过程保持展开；完成后只保留最后一个不带工具调用的回答。 |
+| **停止/中断/失败回合（本插件 Web 端）** | DSH 原生会强制保持这些回合展开；0.4.1 起由客户端折叠其过程旁白，点击「已停止 / 已失败」标题即可再次展开或收起，普通完成回合仍完全交给 DSH。 |
 | **紧凑过程行（本插件 Web 端）** | 只选中 DSH 原生标记为过程成员的中间助手正文，把排版改为 13px/20px 次要文本、细强调线和小号「旁白」标签；最终回答不带该标记，完全不碰。 |
 
 > `foldedReplies: final` 是 `ui-chat` 的配置，插件不偷偷改写其他插件配置。未设置时旁白门禁和紧凑行仍生效，但完成后中间回复会按 DSH 默认全部展示；要获得上图完整效果，请按下方配置。
@@ -47,7 +48,7 @@
 2. **没有执行层保证**：模型完全可以在思考后只发工具调用。旧版没有检查“这一步到底有没有可见正文”。
 3. **呈现不对**：正文即使出现，也被 DSH 默认当作完整回复铺开，看起来是一串小作文，而不是过程旁白。
 
-0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型正文。
+0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档，0.4.1 让停止、中断和失败的回合也默认折叠旁白。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型正文。
 
 ## 安装
 
@@ -73,7 +74,7 @@ dsh plugin --profile desktop add dsh-voiceover
 pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 ```
 
-离线场景可从 [Releases](https://github.com/luckyzhou666/dsh-voiceover/releases) 下载 `dsh-voiceover-0.4.0.tgz`，再用 `dsh plugin --profile desktop add <tgz 的本地路径>` 或 `pnpm add <路径>` 安装。
+离线场景可从 [Releases](https://github.com/luckyzhou666/dsh-voiceover/releases) 下载 `dsh-voiceover-0.4.1.tgz`，再用 `dsh plugin --profile desktop add <tgz 的本地路径>` 或 `pnpm add <路径>` 安装。
 
 安装后确认 profile 清单包含两项：
 
@@ -143,6 +144,7 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 - DSH 给过程成员提供稳定标记：`data-chat-flow-kind="assistant-step"`、`data-turn-process-member="true"`、`data-chat-group-part="response"`，内层还有 `data-slot="conversation.chat.node"`。这些是选择器唯一依赖的结构，不使用会随构建变化的 CSS Modules 哈希类名。
 - 客户端只改变这些过程行的**内部包装层**：次要文本色、内联小号「旁白」标签、细主题强调线、紧凑间距。最终回答没有过程成员标记，完全保持原生排版。
 - 不覆盖外层流项的 `display`、边距、边框或 padding，所以 DSH 的 `content-visibility` 仍能原生折叠已完成过程，完成后不会留下“幽灵旁白”。
+- 停止、中断、失败的回合由同一 Web 入口的折叠控制器处理：只接管 DSH 禁用且已展开的 Turn 标题，默认折叠顶层过程行并支持点击/键盘展开；用户选择保存在插件属性上，React 重渲染和热重载都不会丢失或误删原生状态。
 - 样式通过 `ctx.effect` 安装并回收单个 `<style data-dsh-voiceover="process-narration">`，带 owner token：热刷新复用同一节点，旧一代延迟清理不会误删新样式，卸载幂等；样式异常仅告警，不影响 host 执行。
 - Web 入口在 `lib/client.js`，不需要构建。浏览器端由浏览器模块加载器 `window.__ModuleLoader__.load({ id: 'dsh-voiceover', ... })` 注册，不能在 Node.js 里直接 `import('dsh-voiceover/client')`。
 
@@ -159,16 +161,16 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 需要 Node.js 22+、DSH `0.3.0-rc.2`+。无需编译，运行时零第三方依赖。
 
 ```powershell
-npm test                 # 34 项自动化测试，覆盖 gate、提示词、配置、命令、客户端 VM 与 CSS 安全断言
+npm test                 # 38 项自动化测试，覆盖 gate、提示词、配置、命令、客户端 VM、停止回合折叠与 CSS 安全断言
 npm pack --dry-run       # 核对发布文件与打包清单
-npm pack                 # 生成 dsh-voiceover-0.4.0.tgz
+npm pack                 # 生成 dsh-voiceover-0.4.1.tgz
 npm run pack:check
 ```
 
 `prepublishOnly` 会在 `npm publish` 前重跑全部测试。发布包校验：
 
 ```powershell
-$tgz = (Resolve-Path .\dsh-voiceover-0.4.0.tgz).Path
+$tgz = (Resolve-Path .\dsh-voiceover-0.4.1.tgz).Path
 $scratch = Join-Path $env:TEMP ("voiceover-smoke-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Push-Location $scratch
@@ -190,8 +192,8 @@ Pop-Location
 
 ## English quick start
 
-`dsh-voiceover@0.4.0` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report. The legacy `/narrator` command remains available. Run `npm test` for the 34-test zero-dependency suite.
+`dsh-voiceover@0.4.1` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 38-test zero-dependency suite.
 
 ## 来源、署名与许可
 
-本项目是 MIT 许可下的社区衍生版，基于原作者 **Chasterccj** 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0`；原 `LICENSE` 与版权声明原样保留，详见 [NOTICE.md](NOTICE.md)。0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布由衍生版维护者 **luckyzhou666** 完成，不代表原作者背书。原版仓库和 npm 包不属于本项目；本衍生版的代码、问题反馈与发布见 [`luckyzhou666/dsh-voiceover`](https://github.com/luckyzhou666/dsh-voiceover)。
+本项目是 MIT 许可下的社区衍生版，基于原作者 **Chasterccj** 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0`；原 `LICENSE` 与版权声明原样保留，详见 [NOTICE.md](NOTICE.md)。0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布、0.4.1 的停止回合折叠修复由衍生版维护者 **luckyzhou666** 完成，不代表原作者背书。原版仓库和 npm 包不属于本项目；本衍生版的代码、问题反馈与发布见 [`luckyzhou666/dsh-voiceover`](https://github.com/luckyzhou666/dsh-voiceover)。
