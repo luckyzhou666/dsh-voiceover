@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.1 — stopped-turn folding
+
+- **Stopped, interrupted and failed turns now fold by default**: DSH keeps
+  these turns open natively (`turnProcessAlwaysOpen`) and disables their
+  Turn header. The Web client now marks those locked headers, folds their
+  top-level process rows, and turns the header into an accessible toggle so
+  the narration and tool steps can still be expanded or collapsed on demand.
+- **Safe with native rendering and hot reload**: only closed turns that DSH
+  rendered as disabled and expanded are handled; live and completed turns are
+  left to DSH. The user's expand choice survives React re-renders, nested
+  process-group members are not hidden separately, and the controller cleans
+  up through its owner token when the plugin is reloaded or removed.
+- **Tests and docs**: added VM-based DOM tests for default folding, clicking
+  to expand/collapse, re-render persistence, and hot-reload ownership. The
+  suite now has 38 passing tests; README and packaging metadata are updated
+  for `dsh-voiceover@0.4.1`.
+
 ## 0.4.0 — dsh-voiceover
 
 - **Independent public identity**: renamed the community derivative from
