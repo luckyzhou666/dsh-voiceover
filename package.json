@@ -1,9 +1,9 @@
 {
   "name": "dsh-voiceover",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Mandatory concise progress narration during execution, compact process-row presentation with a clean final answer, an irreversible-action gate, and mid-run interruption for DeepSeek Harness agents.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "luckyzhou666 (https://github.com/luckyzhou666)",
   "contributors": [
     "Chasterccj (https://github.com/Chasterccj)"
@@ -37,6 +37,7 @@
     "icon.svg",
     "README.md",
     "LICENSE",
+    "LICENSE-UPSTREAM-MIT",
     "NOTICE.md",
     "CHANGELOG.md"
   ],

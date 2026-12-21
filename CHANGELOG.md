@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2 — MITNC-1.0 license
+
+- **License change for derivative work**: luckyzhou666's original additions
+  to this derivative are now released under the MIT + NO CLAUDE License
+  (MITNC-1.0), full text in `LICENSE`. MITNC-1.0 is source-available, not
+  OSI/FSF open source, and excludes Anthropic, PBC, its affiliates and related
+  automated systems from the granted rights.
+- **Upstream MIT preserved**: the original `Chasterccj/dsh-narrator` 0.1.0
+  code remains under the MIT License; its original license text and copyright
+  notice are preserved verbatim in `LICENSE-UPSTREAM-MIT`. The npm package now
+  includes both license files and sets `license` to `SEE LICENSE IN LICENSE`.
+- **Published releases unaffected**: versions published before 0.4.2,
+  including 0.4.1, were distributed under the MIT License and remain available
+  under those terms for their recipients.
+
 ## 0.4.1 — stopped-turn folding
 
 - **Stopped, interrupted and failed turns now fold by default**: DSH keeps

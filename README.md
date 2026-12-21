@@ -1,10 +1,10 @@
-# dsh-voiceover · 旁白 0.4.1
+# dsh-voiceover · 旁白 0.4.2
 
 > 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑过程行留在执行链里；回合结束后只保留干净的最终汇报。
 
 [![CI](https://github.com/luckyzhou666/dsh-voiceover/actions/workflows/ci.yml/badge.svg)](https://github.com/luckyzhou666/dsh-voiceover/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-voiceover.svg)](https://www.npmjs.com/package/dsh-voiceover)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 > **新名字：`dsh-voiceover`。** 这是原社区衍生版 `dsh-narrator 0.3.0` 的延续。npm 上的 `dsh-narrator` 是原作者的项目，为避免重名和混淆，本衍生版从 0.4.0 起使用独立包名、独立仓库和独立发布线；原来的 `/narrator` 命令和既有配置键继续兼容。
 
@@ -74,7 +74,7 @@ dsh plugin --profile desktop add dsh-voiceover
 pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 ```
 
-离线场景可从 [Releases](https://github.com/luckyzhou666/dsh-voiceover/releases) 下载 `dsh-voiceover-0.4.1.tgz`，再用 `dsh plugin --profile desktop add <tgz 的本地路径>` 或 `pnpm add <路径>` 安装。
+离线场景可从 [Releases](https://github.com/luckyzhou666/dsh-voiceover/releases) 下载 `dsh-voiceover-<版本>.tgz`，再用 `dsh plugin --profile desktop add <tgz 的本地路径>` 或 `pnpm add <路径>` 安装。
 
 安装后确认 profile 清单包含两项：
 
@@ -163,14 +163,14 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 ```powershell
 npm test                 # 38 项自动化测试，覆盖 gate、提示词、配置、命令、客户端 VM、停止回合折叠与 CSS 安全断言
 npm pack --dry-run       # 核对发布文件与打包清单
-npm pack                 # 生成 dsh-voiceover-0.4.1.tgz
+npm pack                 # 生成 dsh-voiceover-0.4.2.tgz
 npm run pack:check
 ```
 
 `prepublishOnly` 会在 `npm publish` 前重跑全部测试。发布包校验：
 
 ```powershell
-$tgz = (Resolve-Path .\dsh-voiceover-0.4.1.tgz).Path
+$tgz = (Resolve-Path .\dsh-voiceover-0.4.2.tgz).Path
 $scratch = Join-Path $env:TEMP ("voiceover-smoke-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Push-Location $scratch
@@ -192,8 +192,12 @@ Pop-Location
 
 ## English quick start
 
-`dsh-voiceover@0.4.1` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 38-test zero-dependency suite.
+`dsh-voiceover@0.4.2` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 38-test zero-dependency suite.
 
 ## 来源、署名与许可
 
-本项目是 MIT 许可下的社区衍生版，基于原作者 **Chasterccj** 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0`；原 `LICENSE` 与版权声明原样保留，详见 [NOTICE.md](NOTICE.md)。0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布、0.4.1 的停止回合折叠修复由衍生版维护者 **luckyzhou666** 完成，不代表原作者背书。原版仓库和 npm 包不属于本项目；本衍生版的代码、问题反馈与发布见 [`luckyzhou666/dsh-voiceover`](https://github.com/luckyzhou666/dsh-voiceover)。
+本项目是基于原作者 **Chasterccj** 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0` 的社区衍生版，不代表原作者背书。上游原始代码仍按 **MIT License** 提供，版权声明 `Copyright (c) 2026 Chasterccj` 与原许可全文原样保存在 [`LICENSE-UPSTREAM-MIT`](LICENSE-UPSTREAM-MIT)。
+
+由衍生版维护者 **luckyzhou666** 完成的原创部分（0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布、0.4.1 的停止回合折叠修复，以及后续文档与维护改动）自 `0.4.2` 起按 **MIT + NO CLAUDE License (MITNC-1.0)** 提供，全文见 [`LICENSE`](LICENSE)。该许可属于 source-available，并非 OSI/FSF 认可的开源许可，并明确排除 Anthropic, PBC 及其关联方使用；许可模板来自 [`the-shop/mitnc`](https://github.com/the-shop/mitnc)。0.4.1 及更早的已发布版本仍按其发布时的 MIT 许可提供。完整分层说明见 [NOTICE.md](NOTICE.md)。
+
+原版仓库和 npm 包不属于本项目；本衍生版的代码、问题反馈与发布见 [`luckyzhou666/dsh-voiceover`](https://github.com/luckyzhou666/dsh-voiceover)。
