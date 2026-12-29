@@ -16,9 +16,12 @@ test('configuration fills documented defaults and validates retry budget', () =>
   assert.equal(config.interrupt, true)
   assert.equal(config.children, 'report')
   assert.equal(config.maxNarrationDenials, DEFAULTS.maxNarrationDenials)
+  assert.equal(config.maxNarrationContinuations, DEFAULTS.maxNarrationContinuations)
+  assert.equal(config.maxNarrationContinuations, 2)
   assert.deepEqual(config.quietTools, [])
   for (const bad of [-1, 11, 1.5, '2']) {
     assert.throws(() => normalizeConfig({ maxNarrationDenials: bad }), /between 0 and 10/)
+    assert.throws(() => normalizeConfig({ maxNarrationContinuations: bad }), /between 0 and 10/)
   }
   assert.throws(() => normalizeConfig({ narrative: true, narration: 'yes' }), /config\.narration must be a boolean/)
   assert.throws(() => normalizeConfig({ children: 'always' }), /config\.children must be one of/)
@@ -37,6 +40,7 @@ test('configuration clones lists and override loader accepts only known typed ke
     interrupt: true,
     children: 'soft',
     maxNarrationDenials: 0,
+    maxNarrationContinuations: 0,
     unknown: true,
   }), { narration: false, interrupt: true, children: 'soft' })
 })
@@ -47,6 +51,9 @@ test('prompt requires short in-process narration while keeping the final report 
   assert.match(text, /usually one sentence, at most two/)
   assert.match(text, /do NOT replay the process narration/)
   assert.match(text, /final answer is the last assistant reply that has no tool calls/)
+  assert.match(text, /A reply without tool calls ends the turn/)
+  assert.match(text, /Never send a standalone acknowledgement, plan, progress update, or promise of future work without tool calls/)
+  assert.match(text, /write the brief narration and issue the intended tool call\(s\) together in the SAME reply/)
   assert.doesNotMatch(text, /Do not narrate read-only actions/)
   assert.doesNotMatch(text, /Ask instead of guessing/)
 })
@@ -70,8 +77,11 @@ test('/narrator status reports enforcement and compact client presentation', () 
   const result = command.handler({ rawInput: 'status' })
   assert.equal(result.kind, 'success')
   assert.match(result.text, /强制门禁:.*最多拦截 2 次/)
+  assert.match(result.text, /纯旁白回复:.*最多自动续行 2 次/)
   assert.match(result.text, /过程呈现:.*紧凑旁白行.*foldedReplies=final.*仅保留最终回答/)
   assert.match(result.text, /旁白 narration: on/)
+  const promptOnly = createCommand({ runtime: makeRuntime({ config: { maxNarrationContinuations: 0 } }) })
+  assert.match(promptOnly.handler({ rawInput: 'status' }).text, /仅提示词（maxNarrationContinuations=0）/)
 })
 
 test('/narrator toggles persist only explicit overrides and reset clears them', () => {

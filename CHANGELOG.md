@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.3 — narration-only reply recovery
+
+- **Recover premature narration-only endings**: DSH ends a turn when the model
+  sends a reply without tool calls. A new root-only guard observes the public
+  `agent/turn-stopping` boundary, recognises an obviously unfinished progress
+  announcement (or an empty visible reply), and uses `agent.steer(...)` to
+  continue once more in the same turn. The model is told to put the short
+  narration and intended tool call(s) in the same reply, or to deliver the
+  real final answer if the work is already complete.
+- **Bounded and fail-open**: `maxNarrationContinuations` defaults to `2` per
+  turn (`0..10`; `0` disables runtime recovery). Completed answers, questions,
+  code blocks, tool-calling steps, aborted turns, queued inbox work and
+  subagents are left alone. The budget resets on a new turn through the
+  existing pre-step bookkeeping; exhaustion warns once and lets the turn end.
+- **Conservative classification**: only plain short prose (up to 300
+  characters) is considered; Markdown lists/tables/headings and replies that
+  hand the next step to the user are skipped. A replay over 486 historical
+  final visible replies matched only four, all unfinished narration endings.
+- **Prompt and visibility**: the policy now states explicitly that a reply
+  without tool calls ends the turn and that standalone progress promises must
+  not be sent without the action. `/narrator status` reports the recovery
+  budget. Tests grew from 38 to 47 with deterministic classifier, bounded
+  continuation, reset, failure and plugin-wiring coverage.
+
 ## 0.4.2 — MITNC-1.0 license
 
 - **License change for derivative work**: luckyzhou666's original additions

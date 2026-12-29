@@ -1,4 +1,4 @@
-# dsh-voiceover · 旁白 0.4.2
+# dsh-voiceover · 旁白 0.4.3
 
 > 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑过程行留在执行链里；回合结束后只保留干净的最终汇报。
 
@@ -34,6 +34,7 @@
 | --- | --- |
 | **强制契约（host）** | 历史之后注入短旁白规则。根代理每个工具步骤都必须先在**同一条回复**里输出可见正文，否则该批工具被暂缓，并提示模型补一句后立刻重试。 |
 | **有上限的兜底** | 默认连续拦截 2 次；补上旁白即清零，新回合同样从严格计数开始。预算用完后放行并记警告，防死锁；`ask_user_question` 始终可调用。 |
+| **纯旁白回复自动续行（host）** | 回合即将结束时若最后一条回复只是“我先检查……”式未完成旁白，或只有隐藏思考而没有可见答复，0.4.3 通过 DSH 的 `agent/turn-stopping` 在同一回合自动续行，默认每回合最多 2 次。模型须把旁白与实际工具调用写进同一回复，或直接交出完整最终回答。真实结论、提问、代码块和带工具调用的回复不触发。 |
 | **原生折叠（DSH）** | 宿主 `ui-chat` 使用 `foldedReplies: final`。运行中过程保持展开；完成后只保留最后一个不带工具调用的回答。 |
 | **停止/中断/失败回合（本插件 Web 端）** | DSH 原生会强制保持这些回合展开；0.4.1 起由客户端折叠其过程旁白，点击「已停止 / 已失败」标题即可再次展开或收起，普通完成回合仍完全交给 DSH。 |
 | **紧凑过程行（本插件 Web 端）** | 只选中 DSH 原生标记为过程成员的中间助手正文，把排版改为 13px/20px 次要文本、细强调线和小号「旁白」标签；最终回答不带该标记，完全不碰。 |
@@ -48,7 +49,7 @@
 2. **缺少执行层保证**：模型完全可以在思考后只发工具调用；旧版没有检查当前步骤的可见正文。
 3. **呈现方式不合适**：正文即使出现，也被 DSH 默认当作完整回复铺开，看起来是一串小作文，而不是过程旁白。
 
-0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档，0.4.1 让停止、中断和失败的回合也默认折叠旁白。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型正文。
+0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档，0.4.1 让停止、中断和失败的回合也默认折叠旁白，0.4.3 加上纯旁白提前收口的有限续行恢复。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型正文。
 
 ## 安装
 
@@ -94,6 +95,7 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
   config:
     narration: true              # 提示词 + 执行前硬门禁
     maxNarrationDenials: 2       # 连续静默最多拦 2 次；0..10，0 = 仅提示词
+    maxNarrationContinuations: 2 # 纯旁白/空回复最多自动续行 2 次；0..10，0 = 仅提示词
     gate: true                   # 不可逆动作先问用户才放行
     interrupt: false             # 可选：执行中用户插话则取消并改向
     children: report             # 子代理不可逆动作：report | soft | off
@@ -108,6 +110,7 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 | --- | --- | --- |
 | `narration` | `true` | 强制可见短旁白：提示词 + 执行前门禁 |
 | `maxNarrationDenials` | `2` | 同一回合连续静默拦截上限；旁白恢复或新回合自动清零 |
+| `maxNarrationContinuations` | `2` | 同一回合中，对明显的纯旁白或空回复自动续行的上限；达到上限后放行并记一次警告。`0` 关闭执行层续行，只保留提示词 |
 | `gate` | `true` | 不可逆动作需同回合先 `ask_user_question` 才放行 |
 | `interrupt` | `false` | 执行中用户插话时取消当前 turn 并遵循最新指示 |
 | `children` | `report` | 子代理遇到不可逆动作时把决策交回父代理；`soft`/`off` 不挡 |
@@ -136,8 +139,18 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 - 门禁只认当前这一步 `assistant/message` 里实质的 `type:'text'` 正文。至少含两个 Unicode 字母或数字；空白、标点、emoji、零宽字符、隐藏的 `reasoning` 以及 `tool-call` 参数都不算。
 - 每次都看当前 assistant 消息，不拿上一步的旁白替下一步放行。同一条静默消息里的并行调用共用一次决定和一次重试预算。
 - DSH 先提交 assistant 消息再执行工具；门禁在 `tools/pre-execute` 通过 `Session.readEvents()` 读取当前事件。事件读取或内部检查出错时 fail-open 并记警告，不阻断主任务。
-- 拒绝原因以 `NARRATOR-NO-NARRATION` 标识，要求模型先写一句短旁白，再在同一回复里重试刚才的工具。只写旁白不重试会提前结束回合。
+- 拒绝原因以 `NARRATOR-NO-NARRATION` 标识，要求模型先写一句短旁白，再在同一回复里重试刚才的工具。只写旁白而不带工具调用会提前结束回合；0.4.3 对这种明显的纯旁白或空回复增加了有限续行恢复。
 - 达到 `maxNarrationDenials` 上限后会放行一次并告警，防模型固执导致死锁。因此它是强约束，不是绝对强制每个 token 都先经过正文。
+
+### 纯旁白提前收口与有限续行
+
+工具调用前的门禁看不到“没有任何工具调用”的回复，因为 DSH 会把那种回复当成正常最终回答并关闭回合。0.4.3 额外观察公开事件 `agent/turn-stopping`，在回合真正关闭前检查刚提交的最后一条助手消息：
+
+- 只处理根代理。子代理、已经带 `tool-call` 的消息、其他回合的消息以及已被取消的回合都不续行；收到信号前若已有其他监听器排入下一步，也不再重复投递。
+- 可见正文为空的回复（例如只有 `reasoning`）会被视为未交付的空回复。可见正文看起来是在宣布接下来要做的动作，例如“我先检查配置”“现在我会读取文件”“Let me check the log”，也没有工具调用时，会被视为提前收口的旁白。
+- 命中后插件用 DSH 的 `agent.steer(...)` 在当前回合的下一步注入一条 `source.kind='narrator'` 的恢复提示，要求模型把短旁白与实际工具调用放进同一回复；若工作其实已完成，则直接给完整最终回答，不再只发进度句。模型自己原来的正文不会被改写。
+- 正常最终报告、以问句结束的回复、代码块或列表/表格等结构化交付、请求用户先操作的交接回复以及仅作答谢的短回复不触发；旁白模式只检查 300 字符以内的普通短文本。分类只是保守的文本启发式，不把任意短回复都当作旁白；漏判时回合仍按 DSH 原生行为结束。对 486 条历史已收口回合的最终可见回复做回放，只命中 4 条，且全部是宣布还要继续操作却没有工具调用的提前收口。
+- 每个回合独立计数，默认上限 `maxNarrationContinuations: 2`。达到上限后放行并记一次警告，状态异常或注入失败时同样 fail-open，不阻塞收尾。新回合由现有的 `agent/pre-step` 重置计数；`narration: false` 或 `maxNarrationContinuations: 0` 时不执行续行。
 
 ## 界面用稳定标记呈现过程旁白
 
@@ -161,16 +174,16 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 需要 Node.js 22+、DSH `0.3.0-rc.2`+。无需编译，运行时零第三方依赖。
 
 ```powershell
-npm test                 # 38 项自动化测试，覆盖 gate、提示词、配置、命令、客户端 VM、停止回合折叠与 CSS 安全断言
+npm test                 # 47 项自动化测试，覆盖 gate、提示词、配置、命令、纯旁白续行恢复、客户端 VM、停止回合折叠与 CSS 安全断言
 npm pack --dry-run       # 核对发布文件与打包清单
-npm pack                 # 生成 dsh-voiceover-0.4.2.tgz
+npm pack                 # 生成 dsh-voiceover-0.4.3.tgz
 npm run pack:check
 ```
 
 `prepublishOnly` 会在 `npm publish` 前重跑全部测试。发布包校验：
 
 ```powershell
-$tgz = (Resolve-Path .\dsh-voiceover-0.4.2.tgz).Path
+$tgz = (Resolve-Path .\dsh-voiceover-0.4.3.tgz).Path
 $scratch = Join-Path $env:TEMP ("voiceover-smoke-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Push-Location $scratch
@@ -186,18 +199,19 @@ Pop-Location
 
 - 模型正文仍由模型生成，篇幅有正常波动。插件负责短旁白规则、硬门禁和有限兜底，不造旁白也不逐 token 注入。
 - 只约束根代理直接工具调用；子代理不逐工具向最终用户旁白，而是把结果交回父代理。
-- `maxNarrationDenials: 0`、`narration:false`、显式 `quietTools` 或预算耗尽时会放行；客户端样式是独立的呈现层。
+- `maxNarrationDenials: 0`、`maxNarrationContinuations: 0`、`narration:false`、显式 `quietTools` 或对应预算耗尽时会放行；客户端样式是独立的呈现层。
+- 纯旁白续行依靠对未来动作/空内容的保守文本启发式，而不是对模型意图做语义证明。它覆盖常见的“宣布下一步却未调用工具”和空回复；长报告、结构化交付、问句和等待用户操作的回复会跳过。启发式仍可能漏掉未列举的措辞；这种情况下回合按原生行为收口，提示词仍明确禁止只发旁白。
 - DSH 若未来重命名上述 data 契约或原生折叠语义改变，需要同步更新客户端选择器和测试；本包未修改也不绑定 DSH 安装目录。
 - 屏幕阅读器读到的是原生消息流与「旁白」标签；样式不会改变会话事件内容或历史可导出性。
 
 ## English quick start
 
-`dsh-voiceover@0.4.2` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 38-test zero-dependency suite.
+`dsh-voiceover@0.4.3` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. If a root turn is about to end after an obvious unfinished progress-only reply or an empty visible reply, the `agent/turn-stopping` guard steers it to continue in the same turn, up to `maxNarrationContinuations` times (default 2). Completed answers, questions and tool-calling replies are left alone. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 47-test zero-dependency suite.
 
 ## 来源、署名与许可
 
 本项目是基于原作者 **Chasterccj** 的 [`Chasterccj/dsh-narrator`](https://github.com/Chasterccj/dsh-narrator) `0.1.0` 的社区衍生版，不代表原作者背书。上游原始代码仍按 **MIT License** 提供，版权声明 `Copyright (c) 2026 Chasterccj` 与原许可全文原样保存在 [`LICENSE-UPSTREAM-MIT`](LICENSE-UPSTREAM-MIT)。
 
-由衍生版维护者 **luckyzhou666** 完成的原创部分（0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布、0.4.1 的停止回合折叠修复，以及后续文档与维护改动）自 `0.4.2` 起按 **MIT + NO CLAUDE License (MITNC-1.0)** 提供，全文见 [`LICENSE`](LICENSE)。该许可属于 source-available，并非 OSI/FSF 认可的开源许可，并明确排除 Anthropic, PBC 及其关联方使用；许可模板来自 [`the-shop/mitnc`](https://github.com/the-shop/mitnc)。0.4.1 及更早的已发布版本仍按其发布时的 MIT 许可提供。完整分层说明见 [NOTICE.md](NOTICE.md)。
+由衍生版维护者 **luckyzhou666** 完成的原创部分（0.2.0 起的强制门禁与测试、0.3.0 的紧凑过程呈现、0.4.0 的品牌独立与工程发布、0.4.1 的停止回合折叠修复、0.4.3 的纯旁白续行恢复，以及后续文档与维护改动）自 `0.4.2` 起按 **MIT + NO CLAUDE License (MITNC-1.0)** 提供，全文见 [`LICENSE`](LICENSE)。该许可属于 source-available，并非 OSI/FSF 认可的开源许可，并明确排除 Anthropic, PBC 及其关联方使用；许可模板来自 [`the-shop/mitnc`](https://github.com/the-shop/mitnc)。0.4.1 及更早的已发布版本仍按其发布时的 MIT 许可提供。完整分层说明见 [NOTICE.md](NOTICE.md)。
 
 原版仓库和 npm 包不属于本项目；本衍生版的代码、问题反馈与发布见 [`luckyzhou666/dsh-voiceover`](https://github.com/luckyzhou666/dsh-voiceover)。
