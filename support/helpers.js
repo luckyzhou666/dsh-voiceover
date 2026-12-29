@@ -26,17 +26,28 @@ export function createSession(initial = []) {
       const seq = this.events.length
       this.events.push({ seq, ...event })
     },
+    append(type, message, options) {
+      const event = { type, data: { message, ...options } }
+      this.push(event)
+      return Promise.resolve(event)
+    },
   }
 }
 
 export function makeAgent(session, { depth = 0, cwd = 'D:/work' } = {}) {
+  const appended = []
   return {
     session: {
       header: { delegationDepth: depth, cwd },
       get seq() { return session.seq },
       readEvents(from, to) { return session.readEvents(from, to) },
+      append(type, message, options) {
+        appended.push({ type, message, options })
+        return session.append(type, message, options)
+      },
     },
     sessionRef: session,
+    appended,
   }
 }
 

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.4 — pre-commit visible output guard
+
+- **Reject leaked working notes before commit**: a new output guard observes
+  the public `agent/assistant-stream` frames and reconstructs the active
+  attempt's visible text. At `agent/request-finish`, before DSH can commit an
+  `assistant/message`, it rejects drafts containing protocol/tag fragments or
+  multiple independent signs of private planning, self-corrections, drafting
+  instructions or raw internal monologue. Hidden `reasoning` content is never
+  collected. The attempt is retried through DSH's native retry action, so the
+  transient draft is retired as an `assistant/attempt` instead of becoming a
+  saved visible reply.
+- **Bounded automatic repair**: empty replies and obvious progress-only
+  narration without tool calls use the same pre-commit path with a targeted
+  notice asking the model to rewrite from scratch or pair the narration with
+  its intended tool call. `maxOutputRetries` defaults to `2` per turn
+  (`0..10`; `0` disables runtime validation). The corrective notice is
+  appended only in `beforeResend`, and never quotes the discarded draft.
+- **Fail closed for leaks, fail open for repair mechanics**: exhausting the
+  budget on leaked notes rejects the attempt with an error so the draft is
+  not committed. Exhausting it on a non-leaking narration-only/empty reply
+  passes control to the existing `agent/turn-stopping` recovery guard.
+- **Conservative classifier and verification**: strong protocol/thought tags
+  are rejected directly; tag-free drafts need several independent signals,
+  and fenced or inline code is excluded. Replaying the readable historical
+  sessions (102 files) matched only the real incident among completed,
+  non-empty, tool-free final replies. The suite grew from 47 to 65 tests with
+  stream reconstruction, retry/notice, budget exhaustion, fail-open, reset,
+  config, status and plugin-wiring coverage; `/narrator status` reports the
+  new budget.
+
 ## 0.4.3 — narration-only reply recovery
 
 - **Recover premature narration-only endings**: DSH ends a turn when the model
