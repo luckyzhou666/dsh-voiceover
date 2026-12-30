@@ -1,4 +1,4 @@
-# dsh-voiceover · 旁白 0.4.4
+# dsh-voiceover · 旁白 0.4.5
 
 > 让 DeepSeek Harness 像 Codex 一样工作：执行时每一步先有一句简短可见的行动旁白，旁白作为紧凑过程行留在执行链里；回合结束后只保留干净的最终汇报。
 
@@ -35,7 +35,7 @@
 | **强制契约（host）** | 历史之后注入短旁白规则。根代理每个工具步骤都必须先在**同一条回复**里输出可见正文，否则该批工具被暂缓，并提示模型补一句后立刻重试。 |
 | **有上限的兜底** | 默认连续拦截 2 次；补上旁白即清零，新回合同样从严格计数开始。预算用完后放行并记警告，防死锁；`ask_user_question` 始终可调用。 |
 | **纯旁白回复自动续行（host）** | 回合即将结束时若最后一条回复只是“我先检查……”式未完成旁白，或只有隐藏思考而没有可见答复，0.4.3 通过 DSH 的 `agent/turn-stopping` 在同一回合自动续行，默认每回合最多 2 次。模型须把旁白与实际工具调用写进同一回复，或直接交出完整最终回答。真实结论、提问、代码块和带工具调用的回复不触发。 |
-| **提交前输出守卫（host）** | 0.4.4 在 `agent/request-finish` 提交正式助手消息前检查本次尝试重建出的可见正文。若混入内部推演、自我纠正或草稿指令，或出现空回复、只有未完成旁白而没有工具调用，就用 DSH 原生重试撤回本次草稿并自动重写，默认 `maxOutputRetries: 2`。泄漏草稿在预算耗尽后拒绝提交；不泄漏的纯旁白仍交给上一行的续行恢复处理。 |
+| **提交前输出守卫（host）** | 0.4.4 在 `agent/request-finish` 提交正式助手消息前检查本次尝试重建出的可见正文。若混入内部推演、自我纠正或草稿指令，或出现空回复、只有未完成旁白而没有工具调用，就用 DSH 原生重试撤回本次草稿并自动重写，默认 `maxOutputRetries: 2`。泄漏草稿在预算耗尽后拒绝提交；不泄漏的纯旁白仍交给上一行的续行恢复处理。0.4.5 扩展了纯中文过程说明的识别，覆盖单字动作、无模态的直接计划、冒号后的步骤以及“先/继续+把/将+短宾语+动作”等表达。 |
 | **原生折叠（DSH）** | 宿主 `ui-chat` 使用 `foldedReplies: final`。运行中过程保持展开；完成后只保留最后一个不带工具调用的回答。 |
 | **停止/中断/失败回合（本插件 Web 端）** | DSH 原生会强制保持这些回合展开；0.4.1 起由客户端折叠其过程旁白，点击「已停止 / 已失败」标题即可再次展开或收起，普通完成回合仍完全交给 DSH。 |
 | **紧凑过程行（本插件 Web 端）** | 只选中 DSH 原生标记为过程成员的中间助手正文，把排版改为 13px/20px 次要文本、细强调线和小号「旁白」标签；最终回答不带该标记，完全不碰。 |
@@ -50,7 +50,7 @@
 2. **缺少执行层保证**：模型完全可以在思考后只发工具调用；旧版没有检查当前步骤的可见正文。
 3. **呈现方式不合适**：正文即使出现，也被 DSH 默认当作完整回复铺开，看起来是一串小作文，而不是过程旁白。
 
-0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档，0.4.1 让停止、中断和失败的回合也默认折叠旁白，0.4.3 加上纯旁白提前收口的有限续行恢复，0.4.4 加上提交前的草稿撤回与输出重写守卫。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型已经提交的正文。
+0.2.0 补上 host 侧强制门禁，0.3.0 补上真实界面里的紧凑过程呈现，0.4.0 统一为独立品牌 `dsh-voiceover` 并补齐 npm 安装、演示与发布文档，0.4.1 让停止、中断和失败的回合也默认折叠旁白，0.4.3 加上纯旁白提前收口的有限续行恢复，0.4.4 加上提交前的草稿撤回与输出重写守卫，0.4.5 补齐中文单字动作、直述计划、冒号后步骤和把字句的识别，减少纯中文过程说明漏检。旁白始终是模型自己写的正文，插件不伪造日志，也不改写模型已经提交的正文。
 
 ## 安装
 
@@ -160,9 +160,11 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 
 - 只处理根代理。子代理、已经带 `tool-call` 的消息、其他回合的消息以及已被取消的回合都不续行；收到信号前若已有其他监听器排入下一步，也不再重复投递。
 - 可见正文为空的回复（例如只有 `reasoning`）会被视为未交付的空回复。可见正文看起来是在宣布接下来要做的动作，例如“我先检查配置”“现在我会读取文件”“Let me check the log”，也没有工具调用时，会被视为提前收口的旁白。
+- 0.4.5 将中文识别扩展到真实复发中出现的表达：单字动作（写、看、查、读、跑、连、拆等）、“我写个小脚本”“我先连上它”这类直接计划、冒号或收尾时间词引出的步骤，如“：先看…”“最后确认一下…”，以及“我继续把系统提示按段落拆开”这类“第一人称+情态词+把/将+短宾语+动作”。完成态（“我写了个小脚本…”“我运行了全部测试…”“我把问题修好了…”）、普通问候（“你想让我做点什么？”）和向用户的收尾说明不触发。
 - 命中后插件用 DSH 的 `agent.steer(...)` 在当前回合的下一步注入一条 `source.kind='narrator'` 的恢复提示，要求模型把短旁白与实际工具调用放进同一回复；若工作其实已完成，则直接给完整最终回答，不再只发进度句。模型自己原来的正文不会被改写。
-- 正常最终报告、以问句结束的回复、代码块或列表/表格等结构化交付、请求用户先操作的交接回复以及仅作答谢的短回复不触发；旁白模式只检查 300 字符以内的普通短文本。分类只是保守的文本启发式，不把任意短回复都当作旁白；漏判时回合仍按 DSH 原生行为结束。对 486 条历史已收口回合的最终可见回复做回放，只命中 4 条，且全部是宣布还要继续操作却没有工具调用的提前收口。
+- 正常最终报告、以问句结束的回复、代码块或列表/表格等结构化交付、请求用户先操作的交接回复以及仅作答谢的短回复不触发；旁白模式只检查 300 字符以内的普通短文本。分类只是保守的文本启发式，不把任意短回复都当作旁白；漏判时回合仍按 DSH 原生行为结束。0.4.5 对 136 份可读会话中 494 条已完成、无工具、非空的最终回复做回放，命中 9 条宣布下一步行动却未调用工具的未完成旁白（0.4.4 命中 4 条），新增命中均为同类过程说明；未命中的短回复仍为正常结案、提问或交接。
 - 每个回合独立计数，默认上限 `maxNarrationContinuations: 2`。达到上限后放行并记一次警告，状态异常或注入失败时同样 fail-open，不阻塞收尾。新回合由现有的 `agent/pre-step` 重置计数；`narration: false` 或 `maxNarrationContinuations: 0` 时不执行续行。
+- 隔离的真实 DSH `0.4.0-rc.1` headless 回合与本地模拟模型验证了修复路径：复发的中文纯旁白在第一轮提交前被撤回为隐藏尝试，随后收到 `Automatic output repair` 提示，第二次干净重写正常完成；正常最终回复只请求一次且不追加提示。重试预算耗尽后，非泄漏旁白仍按原有分层设计交给有限续行恢复，最终交付干净答复。
 
 ## 界面用稳定标记呈现过程旁白
 
@@ -188,14 +190,14 @@ pnpm --dir "$HOME\.dsh\profiles\desktop" add dsh-voiceover
 ```powershell
 npm test                 # 65 项自动化测试，覆盖 gate、提示词、配置、命令、提交前输出守卫、纯旁白续行恢复、客户端 VM、停止回合折叠与 CSS 安全断言
 npm pack --dry-run       # 核对发布文件与打包清单
-npm pack                 # 生成 dsh-voiceover-0.4.4.tgz
+npm pack                 # 生成 dsh-voiceover-0.4.5.tgz
 npm run pack:check
 ```
 
 `prepublishOnly` 会在 `npm publish` 前重跑全部测试。发布包校验：
 
 ```powershell
-$tgz = (Resolve-Path .\dsh-voiceover-0.4.4.tgz).Path
+$tgz = (Resolve-Path .\dsh-voiceover-0.4.5.tgz).Path
 $scratch = Join-Path $env:TEMP ("voiceover-smoke-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $scratch | Out-Null
 Push-Location $scratch
@@ -219,7 +221,7 @@ Pop-Location
 
 ## English quick start
 
-`dsh-voiceover@0.4.4` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. Before an attempt is committed as a visible assistant message, the output guard reconstructs its visible text from `agent/assistant-stream` at `agent/request-finish`. A reply that leaks private working notes or drafting instructions, or that is empty or obvious unfinished narration without tool calls, is retired as a hidden attempt and retried with a targeted corrective notice. `maxOutputRetries` defaults to `2` per turn; leaked drafts fail closed when the budget is exhausted, while non-leaking narration-only replies fall through to the `agent/turn-stopping` guard, which can steer the same turn up to `maxNarrationContinuations` times (default 2). Completed answers, questions and clean tool-calling replies are left alone. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 65-test zero-dependency suite.
+`dsh-voiceover@0.4.5` is the renamed continuation of the community derivative formerly published as `dsh-narrator@0.3.0`. Install the npm package by name, enable the bundled host policy, set `@deepseek-ai/dsh-client-ui-chat` config `foldedReplies: final`, and restart DSH. During a turn, every root tool step must be preceded by substantive visible text in the same assistant reply; silent batches are held and retried with a short narration. Before an attempt is committed as a visible assistant message, the output guard reconstructs its visible text from `agent/assistant-stream` at `agent/request-finish`. A reply that leaks private working notes or drafting instructions, or that is empty or obvious unfinished narration without tool calls, is retired as a hidden attempt and retried with a targeted corrective notice. `maxOutputRetries` defaults to `2` per turn; leaked drafts fail closed when the budget is exhausted, while non-leaking narration-only replies fall through to the `agent/turn-stopping` guard, which can steer the same turn up to `maxNarrationContinuations` times (default 2). Version 0.4.5 broadens the Chinese unfinished-narration rules to single-character action verbs, direct first-person plans, colon-introduced steps and short object-before-verb constructions while keeping completed reports, questions, hand-offs and normal sign-offs separate. Completed answers, questions and clean tool-calling replies are left alone. On the Web client, only DSH-marked intermediate assistant rows are restyled as compact process commentary with a small label and accent rule. Finished turns fold process narration away and leave only the final no-tool-call report; stopped, interrupted and failed turns now fold the same way and can be expanded from their header. The legacy `/narrator` command remains available. Run `npm test` for the 65-test zero-dependency suite.
 
 ## 来源、署名与许可
 

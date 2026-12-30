@@ -40,6 +40,15 @@ test('classifier recognises unfinished narration in real failure samples', () =>
     "I'm going to fix the hook.",
     "We're updating the docs next.",
     "First, I'll verify the package.",
+    // Real recurrence: a tool-less step announced a small script and the next
+    // lookups. The single-character verbs and the colon clause are meaningful.
+    ' 主进程包是单行压缩代码，我写个小脚本按关键字截取上下文：先看 `new Tray`、`setToolTip`、`trayMenuThreads` 这些托盘相关调用。',
+    '系统提示约 34.8K 字符，是大头。我继续把系统提示按段落拆开，看各段占比和有没有重复。',
+    '手机还是这个地址。我先连上它，看看当前停在哪个界面、有没有在充电，再决定怎么唤醒。',
+    '已确认手机在充电。我先跑离线自检，再唤醒并打开富民，做启动前预检。',
+    '基础检查已完成。最后确认一下当前加载的是新版本，而不是旧版。',
+    '我写一个小脚本验证解析结果。',
+    '我再读一遍配置，看看差异在哪里。',
   ]
   for (const text of positives) assert.equal(looksLikeUnfinishedNarration(text), true, text)
 })
@@ -63,6 +72,14 @@ test('classifier leaves final reports, questions, code and acknowledgements alon
     '当前进度：**核心功能已实现并完成实机验证。**\n- **已完成**：路由测试通过\n- **待办**：我会重新加载插件并验证。',
     'Please log in with the second account and reply when ready. I will inspect the saved profile and continue.',
     '收到，稍后我会继续观察运行情况。请先按上面的步骤操作。',
+    // Completed work often uses the same verb without an intent marker.
+    '我写了个小脚本，结果已经保存在报告中。',
+    '我运行了全部测试，65 项通过。',
+    '我把问题修好了，测试全部通过。',
+    '我已经写完脚本，下面是完整结果。',
+    '后续再改用可靠方式让会话加载新版。',
+    '你好！我是编码代理。你想让我做点什么？比如读写文件、跑脚本、查资料、做表格，或者处理这个项目都行。',
+    '我会把结果发给你。',
     '',
     '   ',
     null,

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.5 — wider Chinese narration-only detection
+
+- **Recover missed Chinese progress-only replies**: a real session showed
+  both the pre-commit output guard and turn-stopping recovery passing a
+  tool-less Chinese progress update. The 0.4.4 classifier only had modal-led
+  verbs and missed a direct plan such as “我写个小脚本…：先看…”. Broaden the
+  conservative Chinese rules to single-character action verbs, verb-first
+  intent forms with a measure word, actions after a colon or closing time
+  word, and “先/继续 + 把/将 + short object + action” constructions.
+- **Keep normal endings separate**: completed forms (“写了个…”“运行了…”
+  “修好了…”), ordinary questions, greetings such as “你想让我做点什么？”,
+  offers that refer to a later hand-off, and normal final summaries remain
+  outside the heuristic. The English rules and the leaked-draft guard are
+  unchanged.
+- **Regression evidence**: added the recurrence text and related historical
+  samples to the existing classifier tests; the full suite still has 65
+  passing tests. Replaying 136 readable sessions (494 completed, non-empty,
+  tool-free final replies) matched 9 unfinished narration-only replies versus
+  4 before; the five additional matches were all progress notes announcing
+  work with no tool call. An isolated real DSH 0.4.0-rc.1 headless loop with
+  a local mock model confirmed that the recurrence reply is retired as a
+  hidden attempt, receives an `Automatic output repair` notice, and completes
+  with a clean rewrite on the second main request. A normal final passes
+  once without a notice. When the retry budget is exhausted, a non-leaking
+  narration-only reply still falls through to bounded `turn-stopping`
+  continuation and reaches a clean final.
+
 ## 0.4.4 — pre-commit visible output guard
 
 - **Reject leaked working notes before commit**: a new output guard observes
