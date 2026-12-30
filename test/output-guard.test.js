@@ -9,11 +9,21 @@ import { createSession, makeAgent, makeLogger, makeRuntime } from '../support/he
 const LEAK = '本地进度说明已完成。\nWait again, I need ensure my output includes text. I will put commentary in the same reply, then call the tools. Let\'s produce now. Proceed.'
 const NARRATION_ONLY = '我先检查配置文件，然后继续。'
 
-function harness({ config = {}, settings = {} } = {}) {
+function harness({ config = {}, settings = {}, protocolFailure } = {}) {
   const runtime = makeRuntime({ config, settings })
   const agents = createAgentState()
   const logger = makeLogger()
-  const guard = createOutputGuard({ runtime, agents, logger })
+  let pendingViolation = protocolFailure
+  const guard = createOutputGuard({
+    runtime,
+    agents,
+    logger,
+    takeProtocolViolation() {
+      const violation = pendingViolation
+      pendingViolation = undefined
+      return violation
+    },
+  })
   const session = createSession()
   const agent = makeAgent(session)
   return { runtime, agents, logger, guard, session, agent }
@@ -198,16 +208,35 @@ test('downstream retry decisions are respected without issuing another retry', a
   assert.equal(agent.appended.length, 0)
 })
 
-test('zero budget, disabled narration, failed attempts and mismatched identities are skipped', async () => {
-  for (const setup of [
-    { config: { maxOutputRetries: 0 } },
-    { settings: { narration: false } },
-  ]) {
-    const { guard, agent } = harness(setup)
-    feedText(guard, agent, LEAK)
-    assert.equal(await guard.onRequestFinish(finish(agent), accept), undefined)
-    assert.equal(agent.appended.length, 0)
-  }
+test('zero budget still rejects strict violations while soft recovery and disabled narration are skipped', async () => {
+  const disabled = harness({ settings: { narration: false } })
+  feedText(disabled.guard, disabled.agent, LEAK)
+  assert.equal(await disabled.guard.onRequestFinish(finish(disabled.agent), accept), undefined)
+  assert.equal(disabled.agent.appended.length, 0)
+
+  const zeroLeak = harness({ config: { maxOutputRetries: 0 } })
+  feedText(zeroLeak.guard, zeroLeak.agent, LEAK)
+  await assert.rejects(
+    () => zeroLeak.guard.onRequestFinish(finish(zeroLeak.agent), accept),
+    /visible reply rejected with automatic repair disabled; leaked working notes were not committed/,
+  )
+  assert.equal(zeroLeak.agent.appended.length, 0)
+  assert.equal(zeroLeak.logger.warnings.length, 1)
+
+  const zeroProtocol = harness({ config: { maxOutputRetries: 0 }, protocolFailure: { reason: 'missing-envelope' } })
+  feedText(zeroProtocol.guard, zeroProtocol.agent, '普通正文，不是合法信封。')
+  await assert.rejects(
+    () => zeroProtocol.guard.onRequestFinish(finish(zeroProtocol.agent), accept),
+    /visible reply rejected with automatic repair disabled; the required output envelope was not satisfied or raw text was withheld/,
+  )
+  assert.equal(zeroProtocol.agent.appended.length, 0)
+  assert.equal(zeroProtocol.logger.warnings.length, 1)
+
+  const zeroSoft = harness({ config: { maxOutputRetries: 0 } })
+  feedText(zeroSoft.guard, zeroSoft.agent, NARRATION_ONLY)
+  assert.equal(await zeroSoft.guard.onRequestFinish(finish(zeroSoft.agent), accept), undefined)
+  assert.equal(zeroSoft.agent.appended.length, 0)
+
   const { guard, agent, agents, logger } = harness()
   feedText(guard, agent, LEAK, { id: 'skip-1' })
   assert.equal(await guard.onRequestFinish(finish(agent, { id: 'skip-1', aborted: true }), accept), undefined)
@@ -231,6 +260,55 @@ test('leaked text is still rejected when the successful attempt stopped at max t
   assert.equal(decision.kind, 'retry')
   await decision.beforeResend()
   assert.match(agent.appended[0].message.content[0].text, /private working notes/)
+})
+
+test('a protocol violation retries with envelope guidance even when the visible text looks clean', async () => {
+  const { guard, agent, agents, logger } = harness({ protocolFailure: { reason: 'missing-envelope' } })
+  feedText(guard, agent, '普通正文没有信封。')
+  const decision = await guard.onRequestFinish(finish(agent), accept)
+  assert.equal(decision.kind, 'retry')
+  assert.equal(agents.get(agent).outputRetryCount, 1)
+  assert.equal(agent.appended.length, 0)
+  await decision.beforeResend()
+  assert.equal(agent.appended.length, 1)
+  const notice = agent.appended[0].message.content[0].text
+  assert.match(notice, /did not satisfy the required visible-output envelope/)
+  assert.match(notice, /withheld before it could reach the user or session history/)
+  assert.match(notice, /<dsh-voiceover kind="narration">/)
+  assert.match(notice, /<dsh-voiceover kind="final">/)
+  assert.match(notice, /Automatic output repair 1\/2/)
+  assert.deepEqual(logger.warnings, [])
+})
+
+test('repeated protocol violations reject the attempt after the repair budget', async () => {
+  let violations = 3
+  const runtime = makeRuntime()
+  const agents = createAgentState()
+  const logger = makeLogger()
+  const guard = createOutputGuard({
+    runtime,
+    agents,
+    logger,
+    takeProtocolViolation: () => (violations-- > 0 ? { reason: 'missing-envelope' } : undefined),
+  })
+  const agent = makeAgent(createSession())
+  for (let step = 1; step <= 3; step += 1) {
+    feedText(guard, agent, '普通正文没有信封。', { id: `protocol-${step}`, step })
+    const finishPayload = finish(agent, { id: `protocol-${step}`, step })
+    if (step < 3) {
+      const decision = await guard.onRequestFinish(finishPayload, accept)
+      assert.equal(decision.kind, 'retry')
+      await decision.beforeResend()
+    } else {
+      await assert.rejects(
+        () => guard.onRequestFinish(finishPayload, accept),
+        /visible reply rejected after 2 repair attempts; the required output envelope was not satisfied or raw text was withheld/,
+      )
+    }
+  }
+  assert.equal(agent.appended.length, 2)
+  assert.equal(logger.warnings.length, 1)
+  assert.equal(logger.warnings.filter(item => /output envelope was not satisfied after 2 repair attempts/.test(item)).length, 1)
 })
 
 test('end frames and mismatched frames do not overwrite or clear the active draft', async () => {
@@ -294,6 +372,7 @@ test('plugin apply registers the live stream and request-finish guard hooks', as
   applyPlugin(ctx, {})
   assert.equal(typeof hooks.get('agent/assistant-stream'), 'function')
   assert.equal(typeof hooks.get('agent/request-finish'), 'function')
+  assert.equal(typeof hooks.get('llm/stream'), 'function')
   const agent = makeAgent(createSession())
   hooks.get('agent/assistant-stream')({
     agent,

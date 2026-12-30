@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.4.6 — structural visible-output envelope
+
+- **Enforce an explicit protocol at the model-stream boundary**: the lexical
+  detector added in 0.4.4 and widened in 0.4.5 still had to guess whether free
+  prose was finished, narration, or private planning. A real recurrence also
+  showed the long-running desktop host had never loaded those releases. This
+  version stops relying on a keyword verdict as the only boundary: main
+  agent-loop responses are buffered, validated as one explicit visible-output
+  envelope, and only the extracted body is handed to DSH.
+- **Withhold invalid text before it can reach the live message or history**:
+  the new `llm/stream` middleware wraps main-agent requests only; title and
+  other auxiliary calls pass through unchanged. It reconstructs visible text
+  from provider chunks and keeps native reasoning, tool calls, usage and
+  finish chunks intact. Unwrapped, malformed, nested, empty, wrongly typed or
+  suspicious bodies lose all visible text. A hidden tool call is never
+  accepted as an excuse for polluted visible text. Raw invalid text is not
+  appended to the session; DSH receives at most its sanitized non-text chunks.
+- **Separate action narration from the final answer**: a narration envelope
+  is accepted only with a tool call and must be one plain line of at most 300
+  characters without block formatting. A final envelope is accepted only
+  without tool calls and may contain Markdown or code. The validated wrapper
+  is removed, so users see only the clean narration body or final answer.
+  Private reasoning, self-corrections and drafting instructions are forbidden
+  inside either envelope and belong only in the hidden reasoning channel.
+- **Fail closed with a bounded correction loop**: the pre-commit guard now
+  consumes a reason-only protocol-violation record for the matching request
+  signal and asks DSH for a native retry with a fixed corrective notice. The
+  previous draft is never quoted. `maxOutputRetries` still defaults to `2`
+  per turn. Exhaustion—and any violation with automatic repair disabled
+  (`maxOutputRetries: 0`)—rejects the attempt instead of falling through to a
+  visible narration-only ending. The legacy lexical leak score remains as a
+  second check inside an envelope; the earlier continuation and in-band tool
+  checks remain as additional layers rather than the primary boundary.
+- **Real-loop verification**: the zero-dependency suite grew from 65 to 84
+  tests. Against real DSH `0.4.0-rc.1` in an isolated headless home with a
+  local simulated model, six end-to-end scenarios passed: a clean final
+  completes in one request; unwrapped narration, narration wrongly typed as a
+  final answer, and a body containing private thinking markers are withheld,
+  repaired and completed on the second main request; three invalid replies
+  with the default budget exhaust retries, end in an error and commit zero
+  visible assistant messages; and a valid narration envelope with a real
+  `get_goal` tool call passes through as clean narration, executes the tool,
+  and completes with a clean final. No raw draft, sentinel or envelope tag
+  appeared in projected output; invalid drafts were also absent from the
+  decompressed durable session log.
+
 ## 0.4.5 — wider Chinese narration-only detection
 
 - **Recover missed Chinese progress-only replies**: a real session showed
