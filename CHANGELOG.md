@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.7.0 — non-blocking strict display layer with fail-open final replies
+
+- **Default strict becomes a display-only layer.** `mode` now defaults to
+  `strict` and registers only `agent/assistant-stream`, `agent/request-finish`
+  and `llm/stream`. Successful display-envelope text is shown as clean inner
+  prose; formatting never decides whether tools execute or whether a turn may
+  continue. Explicit `advisory` remains suggestion-only and explicit
+  `auxiliary` keeps the previous opt-in auxiliary-model path.
+- **Tools are never gated or retried by prose.** A tool-calling step displays
+  its valid narration body, or hides the main-model text and shows the fixed
+  neutral note `正在调用工具，继续处理中。` when narration is missing or
+  malformed. Reasoning, tool calls and results, usage and finish chunks stay
+  intact. There is no whole-response retry on a tool step, so formatting can
+  neither repeat nor block tool execution. The legacy tool gate, turn-stopping
+  steer and fixed fallback hooks are no longer wired by default.
+- **Bounded repair, then unchanged fail-open.** Only an invalid no-tool final
+  candidate is withheld for the current attempt and its raw chunks are kept in
+  memory. Within `maxOutputRetries` (default 2) the guard asks the model to
+  rewrite inside one final envelope. At exhaustion — including budget 0 — it
+  warns, replays the original reply once on the same request signal without
+  calling the provider again, and lets DSH finish normally with the real text.
+  No error is thrown, no turn is cancelled, and no fixed fallback message
+  replaces the model's reply. The raw replay may still contain format tags or
+  draft-like prose; this is the deliberate limit of fail-open.
+- **Internal errors stay transparent.** Projection, guard or release failures
+  log diagnostics and pass through the upstream or sanitized stream. They are
+  never converted into request, turn or task failures. Native hidden reasoning
+  is neither validated nor modified, and projection keeps no extra logs or
+  files containing raw text; a withheld final's chunks live only transiently
+  in process memory.
+- **Workspace guidance matches the display contract.** `AGENTS.md`, README and
+  architecture describe the envelope as presentation only, keep private
+  drafting in hidden reasoning, and do not ask the model to wait for or imitate
+  any auxiliary narration. `/narrator status`, configuration defaults and
+  client version annotations are synchronized at 0.7.0.
+- **Verification.** Zero-dependency suite: 117 passing tests. Six isolated
+  real DSH 0.4.0-rc.1 headless scenarios with a local SSE mock all completed
+  successfully: valid final passthrough; valid narration with a real tool;
+  invalid narration with the tool still executing; invalid final repaired in
+  budget; exhausted budget replaying the third real reply unchanged with exit
+  0 and hidden earlier drafts; zero-budget immediate fail-open replay with no
+  retry. See README and docs/architecture.md for contracts and boundaries.
+
 ## 0.6.0 — auxiliary-model narration for process steps
 
 - **Let an auxiliary model write the progress narration**: `mode` now defaults

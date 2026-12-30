@@ -1,193 +1,192 @@
 # 架构与行为契约
 
-本文件说明 `dsh-voiceover 0.6.0` 的职责边界与验证方式。项目是基于
+本文件说明 `dsh-voiceover 0.7.0` 的职责边界与验证方式。项目是基于
 `Chasterccj/dsh-narrator 0.1.0` 的社区衍生版；上游原始代码及版权声明保留 MIT
 许可（原文见 `LICENSE-UPSTREAM-MIT`）；维护者原创部分自 0.4.2 起采用
 MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.md](../NOTICE.md)。
 
-## 0.6.0 的目标
+## 0.7.0 的目标
 
-主模型负责**完成任务**：理解请求、选择工具、调用工具、检查结果、写最终答复。
-插件不检查或改写主模型的执行规范，只负责**过程旁白这一段呈现**：
+默认 `mode: 'strict'` 是**非阻塞的可见输出展示层**。它只决定哪些文本以什么形式
+显示，不决定工具能否执行、是否重试、回合能否完成：
 
-1. 默认 `mode: auxiliary`：在带工具调用的步骤中，用 DSH 配置的辅助模型写一条
-   简短中文/同语言旁白，替代主模型自己写的可见进度文案。
-2. 旁白与工具调用一起作为普通助手消息提交，沿用 DSH 过程分组和既有紧凑
-   「旁白」样式；不要求主模型输出插件标签、信封或特定格式。
-3. 旁白是尽力而为的附加信息。辅助模型缺服务、失败、超时、空回复或路由拒绝时，
-   只省略该步旁白；不抛错、不拦截工具、不重试或替换主模型最终答复。
-4. 没有工具调用的最终答复原样通过，主模型原生 reasoning、最终答复语义、错误和
-   取消由模型与 DSH 原有循环处理。
-5. `advisory`（仅建议）和实验性 `strict`（强制）保留为显式 opt-in，默认不再启用
-   拦截、扣留、重写主回复、固定安全降级或因格式中断运行。
+1. **工具调用始终放行。** 带工具调用的步骤只展示合法旁白正文；旁白缺失或格式
+   不对时隐藏该步主模型可见正文并显示固定中性提示。不重试整段回复，因此不会
+   重复执行工具；`reasoning`、工具调用、参数、结果、用量与 `finish` 都保留。
+2. **候选最终回复有限修复。** 合法 `final` 信封只显示内部完整正文。格式不合格
+   时仅暂扣本次尝试并追加有限次 `output repair` 通知；预算耗尽（或设为 0）时
+   记录一次格式警告，把真实原始回复原样交给 DSH 收尾。任务保持 `completed`，
+   没有抛错、中止、固定 fallback 文案或对答复内容的改写。
+3. **内部异常透明 fail-open。** 显示投影、守卫或原答复释放发生异常时只向日志
+   写诊断并放行已有输出。不能把呈现问题升级为请求、回合或任务失败。
+4. **辅助模型不是默认依赖。** `advisory` 与旧 `auxiliary` 仅作为显式 opt-in
+   保留；默认不调用辅助模型、不增加外部传输或费用。
 
-这不是内容安全或事实正确性过滤器。辅助模型写的旁白只提示正在做什么，不能证明
-任务成功；模型仍应把内部草稿、纠正和心理模拟留在原生隐藏 reasoning。
+这不是内容安全、事实正确性或推理保密过滤器。格式约定有边界：耗尽后真实回复
+原样放行可能仍带标签或草稿；合法信封内的错误结论也不会被纠正。原生隐藏
+`reasoning` 不被拦截或改写；模型仍应把内部推演留在 reasoning 通道。
+
+## 模块地图
+
+- `lib/output-protocol.js`：主模型流缓冲、信封校验、显示投影、原回复临时保存
+  与按信号回放；导出 `sanitizeModelOutput`、`sanitizeBufferedChunks`、
+  `isVoiceoverModelRequest`、`createOutputProtocol`、`NEUTRAL_TOOL_NARRATION`。
+- `lib/output-guard.js`：只检查无工具非法最终回复；管理有界修复次数，耗尽时
+  触发原样回放；不检查或重试带工具步骤，不向 DSH 抛错。
+- `lib/prompt.js`：按模式给出提示。默认非阻塞 `strict` 描述可见输出信封、
+  隐私与显示层责任；`advisory` 仅普通可选建议；`auxiliary` 保留旧说明。
+- `lib/index.js`：默认仅把 `agent/assistant-stream`、`agent/request-finish`、
+  `llm/stream` 三个钩子接到非阻塞显示层。没有工具前置门禁、续行 steer 或固定
+  fallback 注册。
+- `lib/config.js` / `lib/command.js` / `lib/state.js`：配置默认值、`/narrator`
+  状态与开关、持久化覆盖。开关不改变模式。
+- `lib/client.js`：仅样式，沿用 DSH 对带工具过程消息的分组，加左紫边和「旁白」
+  标签；不改 DSH 安装文件。
+- `lib/gate.js`、`lib/narration.js`、`lib/continuation.js`、`lib/interrupt.js`、
+  `lib/auxiliary-narration.js`：历史独立模块及显式 opt-in 路径，默认不接线。
 
 ## 模式与配置
 
-`lib/config.js`：`OUTPUT_MODES = ['auxiliary', 'advisory', 'strict']`，默认
-`mode: 'auxiliary'`，`narration: true`。旧 `gate`、`interrupt`、`children`、
-`maxNarrationDenials`、`maxNarrationContinuations`、`maxOutputRetries` 等字段继续
-解析以兼容旧配置；在 auxiliary 下它们没有执行路径。`lib/state.js` 只持久化
-`/narrator` 旧开关和 `children` 覆盖，不能把模式改成 strict/auxiliary。
+`OUTPUT_MODES = ['strict', 'advisory', 'auxiliary']`，默认
+`mode: 'strict'`、`narration: true`、`maxOutputRetries: 2`（整数 0..10）。
 
 `lib/index.js` 的 `apply(ctx, rawConfig)`：
 
-1. 归一化配置，创建 runtime；始终注册一个 `systemPrompt.context`
-   （`narrator:policy`，order 1000）与 `/narrator` 命令。
-2. `mode === 'auxiliary'` 且 `narration` 开启：创建辅助旁白运行时并只注册一个
-   `llm/stream` 中间件。`narration: false`：不创建、不调用辅助模型，不注册该
-   中间件，主模型流原样通过；提示词返回空。
-3. `mode === 'advisory'`：只注册提示与命令，不注册任何其它钩子。
-4. `mode === 'strict'`：显式选择时才加载并注册旧 gates/continuation/protocol 等模块。
+1. 归一化配置并加载 `/narrator` 持久化覆盖；始终注册 `narrator:policy` 提示与
+   `/narrator` 命令。
+2. `mode === 'strict'`：创建 agents、protocol、output guard，并注册：
+   - `agent/assistant-stream`：只做诊断性可见文本记账；
+   - `agent/request-finish`：候选最终回复的有界修复与耗尽回放；
+   - `llm/stream`：主模型流的显示投影。
+3. `mode === 'advisory'`：仅提示与命令，无流中间件。
+4. `mode === 'auxiliary'`：显式选择时只注册旧辅助旁白 `llm/stream` 路径。
 
-### auxiliary 提示词
+旧 `gate`、`interrupt`、`children`、`maxNarrationDenials`、
+`maxNarrationContinuations` 保留解析以兼容既有配置/命令，但在默认展示层中没有
+执行路径，也不能通过 `/narrator` 覆盖打开阻塞功能。
 
-`lib/prompt.js` 在 auxiliary 下给出普通建议：独立辅助模型写过程旁白，主模型专注
-任务和工具；带工具步骤的可见文本会被丢弃并由辅助旁白替换，不会因此重试或阻断；
-模型也可以不写进度直接调用工具；内部推演留隐藏 reasoning；最终无工具答复原样
-展示；不需要等待、提及或模仿旁白。提示不含标签、信封、扣留或强制格式要求。
+## 严格只约束展示
 
-## 辅助模型路由
+### 信封规则
 
-`createAuxiliaryNarration` 通过 DSH 的 `auxiliary-model` 服务注册内置槽位：
+主 agent loop 的普通主模型请求须用恰好一个完整外层信封：
 
-- descriptor id `voiceover`，settings 命名空间 `auxiliary-model-voiceover`，界面
-  标签含「旁白生成」/“Voiceover narration”，`defaultModel: 'auxiliary'`，
-  `defaultEffort: 'lowest'`。默认跟随 DSH 辅助模型整体配置；可在该任务行单独指定
-  提供方与模型。
-- 使用 `ctx.get('auxiliaryModel').constructor.bindSlot(ctx, descriptor, 'builtin')`
-  取得 `resolve(primaryRoute, signal)`；路由与 `configure` 由服务返回。无服务或
-  绑定失败时只告警一次，后续步骤不产生旁白但照常执行。
-- 每次生成时取 `ctx.get('llm')`（DSH 模型运行时），调用
-  `prepareCall({ ...route, maxTokens: 128 }, signal, configure)`，再调用
-  `prepared.stream({ ...prepared.config, messages, system, sessionId, purpose: 'voiceover-narration', signal })`。
-  使用 DSH 已配置的提供方、凭据和适配器；失败路由不会回退到把请求冒充主请求。
-- `purpose: 'voiceover-narration'` 使该辅助调用被本插件入口跳过，不递归生成旁白；
-  其他带 `purpose` 的标题/摘要/压缩等请求也透传。
-- 每次调用上限：8000ms、128 tokens；AbortController 将父请求取消与超时传到辅助
-  请求。失败原因（缺服务、超时、网络、无可用文本、非正常 finish）只记稳定去重
-  告警，不发 notice、不重试主回复。
+- `<dsh-voiceover kind="narration">…</dsh-voiceover>`：仅当该回复声明工具调用；
+  正文一行短纯文本，≤300 字符，无换行、Markdown、列表、引用、表格、围栏。
+- `<dsh-voiceover kind="final">…</dsh-voiceover>`：仅当无工具调用；内部可含正常
+  Markdown、代码和完整答复。
+- 信封外不能有前后缀或第二个信封；内部不可嵌套；空正文或无实质字符无效。
+- 可见正文中出现思考/工具协议式强标签或多个泄漏草稿信号时仅影响展示：带工具
+  步骤换成中性提示，最终候选触发有限修复。判定是额外第二层防线，不是唯一防线。
 
-## 主模型流处理（`llm/stream`）
+### 主模型流边界（`llm/stream`）
 
-`lib/auxiliary-narration.js` 只包裹普通主模型请求。`isVoiceoverModelRequest`
-检查 `purpose === undefined`、非空字符串 `sessionId`、对象 `signal` 以及自有
-`toolHistory` 属性；标题、摘要、旁白等带 `purpose` 调用直接透传。运行时如果
-`narration` 被关闭，也直接 `yield* next()`。
+仅拦截满足 `isVoiceoverModelRequest` 的普通请求：`purpose === undefined`、非空
+字符串 `sessionId`、对象 `signal`、自有 `toolHistory`。旁白、标题等带 `purpose`
+的辅助调用及其他非主请求原样透传。`narration: false` 时同样直接透传。
 
-1. **缓冲整步。** 用 `for await` 收集上游流的所有 `StreamChunk`，不立即下发。
-   若读取期间父 signal 已取消，异常照常向上传播，由 DSH 处理取消。
-2. **识别工具调用。** 识别 `block-start` 的 `tool-call`、`tool-call-delta`、
-   `tool-end`/`block-end` 等工具事件并去重名称，最多向辅助模型列 6 个工具名。
-3. **无工具调用：原样返回。** 对缓冲的每个 chunk 原对象逐条 `yield`，不调用辅助
-   模型，不改写最终文本、推理、usage、finish 或 `replayState`。
-4. **有工具调用：生成辅助旁白。** 组装一条请求：系统指令要求只写一句进度，不是
-   答案、注释、总结、Markdown 或内部机制；用户消息由
-   `latestUserRequestText(messages)` 选最后一条真实用户请求的可见纯文本，最多
-   1600 码点。它只接受 `role: 'user'` 且 `source` 缺省或 `kind === 'user'` 的消息，
-   跳过工具结果、narrator notice、reasoning 等。它不读取主模型隐藏 reasoning、
-   原始可见文案、工具参数、工具结果或历史会话附件。若「旁白生成」使用另一提供方，
-   这段最新请求与工具名会发送给该提供方；用户可关闭 narration 避免调用。
-5. **清洗旁白。** `formatAuxiliaryNarration` 去零宽字符、围栏/标题/列表/旧信封
-   标签/粗体/引号等，压成单行；含内部推理式标签（如 think 界标）视为不可用。
-   中文字符最多 120、其他语言最多 24 词，过长截断加省略号；没有可用文字返回空。
-6. **重写可见文本。** `rewriteToolStep` 先记录原块类型/索引顺序；删除主模型
-   这一步的全部可见 `text` chunk（block-start/text-delta/block-end），保留原生
-   reasoning、tool-call、usage、finish 等所有非文本内容。若旁白非空，取新索引
-   `max(旧块索引)+1`，在第一个工具调用事件之前插入标准
-   `block-start(index, 'text')`、`text-delta(index, narration)`、
-   `block-end(index, { type: 'text', text: narration })` 三个 chunk。若旁白为空，
-   只删除原可见文本，不插入文本块。随后逐条 `yield`。
-7. **重放元数据对齐。** DeepSeek `deepseek-messages` v1 的
-   `finish.replayState.blocks` 逐项对应最终内容块顺序；重写时按其类型过滤原
-   text 项，旁白非空则在首个 tool-call 前插入 `{ type: 'text' }`，保留 reasoning
-   signature 与 tool-call 元数据。若无法成功对齐，删除该 finish 上的
-   `replayState`；未知适配器元数据无法映射时也删除而非留下错位状态。推理正文与
-   工具参数本身不受影响。
+1. 完整缓冲 `next()` 的所有 `StreamChunk`，不向下游逐 token 输出。
+2. `sanitizeBufferedChunks` 分析原流：按块索引聚合 `text`，`block-end` 文本为权威；
+   `block-start`/`tool-call-delta`/`block-end` 的工具块决定 `hasToolCalls`；
+   `reasoning` 从不计入可见文本。输入原始可见文本不出现在返回结构中。
+3. **带工具步骤**：合法 `narration` → `display: 'narration'`；其他任意原因
+   （缺失、畸形、类型错、过长、格式、可疑内容或空）→ `display: 'neutral-tool'`，
+   显示固定 `NEUTRAL_TOOL_NARRATION = '正在调用工具，继续处理中。'`。重写时删去
+   所有原可见 `text` chunk，在首个工具相关 chunk 之前插入新的普通文本块；其余
+   chunk 保持。该步骤不产生待修复违规、不回写、不重试。因此工具调用次数与顺序
+   不受格式影响。
+4. **无工具步骤**：合法 `final` → `rewriteFinalDisplay` 仅显示内部正文；如果原回复
+   有多个文本块，布局变化时省略该尝试的私有重放元数据。非法时
+   `display: 'withheld-final'`，输出移除全部可见文本但保留其余 chunk；原始完整
+   `buffered` 只暂存在进程内 `WeakMap`，供守卫有界修复/耗尽回放，不写日志或磁盘。
+5. **重放元数据**：DeepSeek v1 `replayState.blocks` 必须与最终块顺序/类型对齐。
+   工具步骤删除原 `text` metadata 并在首个 `tool-call` 前插入新文本项，保留
+   `reasoning.signature`；无法安全映射时删掉整个 `finish.replayState`。未知
+   adapter 的私有元数据在布局变化时保守省略，不能留下错位状态。
+6. **异常 fail-open**：投影内部抛出异常时只告警，直接逐条吐出缓冲上游流。
 
-这是整步缓冲而不是逐 token 投影：带工具步骤必须看完主模型流才能判断形状并生成
-旁白；无工具最终答复也先缓冲完再整体原样交回 DSH。因此最终答复不逐 token 流式
-显示，但任务逻辑、工具调用与正常完成不受旁白影响。
+`createOutputProtocol` 的状态仅按 `signal` 作键，不存跨请求文本：
 
-## 过程呈现（`lib/client.js`）
+- `pendingFinals(signal)`：非法最终候选的 `{reason, raw}`，`takeViolation` 只读原因。
+- `releaseRaw(signal)`：把 `raw` 从 pending 移到 `replayBuffers`，加入
+  `failOpenSignals`；无原回复时返回 `false`。
+- `isFailOpen(signal)`：只读判断该信号是否为耗尽后的原样回放。
+- 新主请求开始时清理旧 pending/failopen；`onModelStream` 发现已有
+  `replayBuffers` 时，在调用 `next()` 前直接 yield 原始 chunks 并消费副本，不再
+  请求提供方。标记由弱引用集合/映射持有，随信号回收；不持久化正文。
 
-side-effect-only 客户端插件只注入 CSS 和停止回合折叠控制；不修改消息内容、不写
-模型提示、不参与 host 流处理。DSH 原生把带工具调用的助手消息归入执行过程，并把
-它的 `text` 块渲染为普通正文；客户端通过稳定的
-`data-chat-flow-kind`、`data-turn-process-member`、`data-turn-process` 等属性给
-这类中间助手正文加左紫边与「旁白」小标签，默认隐藏已停止回合的顶层过程行，支持
-展开/收起。最终答复没有工具调用，属于 response，不被标记为旁白。没有旁白文字块
-的步骤自然不显示旁白标签。
+### 提交前守卫（`agent/request-finish`）
 
-## 其他模式
+1. 先 `await next()` 并尊重下游已有 `retry`；默认非阻塞模式只处理 `strict` 展示层。
+2. `narration` 关闭、预算非整数/小于 0、信号已取消、原因是 `error`/`aborted`、
+   或 `isFailOpen(signal)` 为真时直接沿下游。
+3. 用 `agent/assistant-stream` 记录的已净化尝试对齐 `attemptId/turn/step`。
+   `attempt.hasToolCalls` 为真时直接放行，永不整段重试。
+4. 仅无工具且 `takeViolation(signal)` 有原因时进入修复：
+   - `previous < limit`：计数 +1，返回原生 `{kind:'retry', beforeResend}`；
+     `beforeResend` 追加 `contextMessage(..., 'voiceover output repair')` 通知，
+     要求下一次在单个合法 `final` 信封内重写完整答复。通知不伪装成用户消息。
+   - `previous >= limit`（含 `limit = 0`）：记录一次耗尽警告；调用
+     `releaseRaw(signal)` 后返回 `{kind:'retry', beforeResend: async () => {}}`。
+     该原生重试触发同一信号的回放分支，提交保存的原始回复且不再调用提供方；
+     任务正常完成。若原回复不可用，则告警并放行已净化的尝试。**不 throw、不
+     取消任务、不合成固定降级回复。**
+5. 任何检查异常仅 `logger.warn` 后返回下游；守卫不向 DSH 传播格式类异常。
 
-### advisory
+### 工具步骤为什么不会重复执行
 
-只注册建议文本与 `/narrator`，无流、工具、回合钩子。建议普通可选正文，无标签；
-模型写什么就提交什么，不重写或拦截。适合不想产生辅助模型费用或不希望流被重排。
+工具步骤从未进入 `pendingFinals`/`request-finish` 的重试分支；投影只替换可见
+文本而不改工具块。只有**无工具最终答复**才可能触发重试，DSH 在该分支尚未执行
+任何工具时会 settle 隐藏的 `assistant/attempt`，重跑同一步生成；耗尽后的回放
+不调用提供方也不重跑工具。因此格式不可能导致工具重复调用或跳过执行。
 
-### strict（显式 opt-in）
+## 提示词与工作区约定
 
-只有 `config.mode === 'strict'` 才加载 `gate/narration/interrupt/continuation/
-output-protocol/output-guard`。这是旧 0.4.4–0.4.7 实验路径：工具前检查、启发式
-续行、强制 `narration`/`final` 信封、原文扣留、有限重试与耗尽时固定安全降级。
-它可能重写回复或让最终答复变成固定说明；不是默认，且提供不了绝对隐私/内容安全
-保证。`/narrator status` 在该模式显示旧详细计数。
+`lib/prompt.js` 默认输出 `## dsh-voiceover visible output display (non-blocking strict)`：
+要求唯一信封、narration/final 边界、隐私留在原生 reasoning，并明确声明 DISPLAY
+ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式不对时显示中性提示，
+最终回复有限修复耗尽后原样交回带格式警告，任务仍正常完成。字号/文案由测试锁定。
 
-## 文件职责
+工作区 `AGENTS.md` 同步约定：模型只按显示约定写信封；思考草稿、自纠正及对工具/
+协议的心理模拟留隐藏 reasoning；不把进度当最终答复，不为格式重做已执行步骤。
+这份约定是减少格式错误的引导，不替代插件的结构化投影与 fail-open。
 
-| 文件 | 职责 |
-| --- | --- |
-| `lib/index.js` | Cordis 入口；默认注册辅助旁白 `llm/stream`、提示与命令；advisory 无拦截；strict opt-in。 |
-| `lib/auxiliary-narration.js` | 辅助槽位绑定、最小化输入、超时/取消、旁白清洗、主工具步骤流重写与重放元数据对齐。 |
-| `lib/config.js` | 默认 `mode: auxiliary`、设置与预算归一化。 |
-| `lib/prompt.js` | auxiliary/advisory 普通指导；strict 旧合同文本。 |
-| `lib/command.js` | `/narrator` 状态、开关、重置及模式说明。 |
-| `lib/state.js` | DSH home 下 `/narrator` 持久化覆盖。 |
-| `lib/client.js` | 仅 Web 样式与停止回合折叠。 |
-| `lib/output-protocol.js` 等旧模块 | 仅显式 strict 入口调用；默认 auxiliary/advisory 不进入模型或工具管线。 |
+## 其他模式与兼容
 
-## 测试与真实回环
+- `advisory`：只加载可选建议提示与 `/narrator`，没有任何流/工具/守卫钩子。
+- `auxiliary`：显式选择旧版辅助模型旁白路径；模型配置见历史说明与代码，默认
+  不再启用，也不要求工作区模型按旧辅助模式思考。
+- 旧 `gate/narration/continuation/interrupt` 代码与部分单测保留供显式调用或历史
+  兼容；默认 `apply` 不注册它们。`lib/agents.js` 保留旧计数字段只为直接使用
+  这些导出时不出现 NaN；它们不驱动默认显示层。
 
-- `npm test` 共 **110 项**，零依赖。覆盖：旁白清洗/截断/拒绝内部标签；只取真实
-  用户请求且最多 1600 码点；工具识别与名称上限；文本块移除、旁白插入顺序、保留
-  reasoning/tool/usage/finish；DeepSeek 重放元数据（含 reasoning signature、空
-  旁白、未知提供方、签名错位）；slot 默认路由与显式 override；主请求仅一次辅助
-  调用、最终答复原样不调用辅助；辅助缺服务/失败/空回复/超时/取消的降级与告警
-  去重；默认只注册一个 `llm/stream`、advisory 0 钩子、strict 旧路径仍可显式启用；
-  `/narrator` 状态与覆盖、客户端样式和旧回归。
-- DSH `0.4.0-rc.1` 官方 headless CLI + 本地 SSE mock，隔离 profile 中主模型设
-  `deepseek-flash`、辅助模型设 `deepseek-v4-pro`，六场景全部通过：
-  1. **tool-success**：主模型回复 hidden reasoning + raw 过程文案 + 真正
-     `get_goal` tool_use；辅助请求确用 v4-pro、只含用户请求与工具名；提交块顺序
-     reasoning → 辅助旁白纯文本 → tool-call；主原过程文案不在 NDJSON/持久化可见
-     文本；工具执行后最终答复由 flash 原样提交；DeepSeek 重放元数据对新块顺序
-     对齐并保留 reasoning signature。
-  2. **final-only**：无工具最终文本仅一次主请求、0 次旁白调用、原文提交。
-  3. **aux-failure**：旁白端点返回 400；工具照常执行，最终答复正常，退出码 0；
-     步骤无可见旁白且原主文案仍不显示。
-  4. **aux-timeout**：旁白端点挂起；约 8 秒截止取消辅助请求，工具和最终答复继续
-     完成，退出码 0；步骤无可见旁白。
-  5. **advisory-passthrough**：显式 advisory 下主过程文字和工具原样，无辅助调用。
-  6. **strict-safety-check**：显式 strict 接收合法信封并提交清理后纯正文，证明旧
-     模式是独立 opt-in。
-- 测试脚本、隔离 home、mock 日志与解包源码放在专用 `_tmp`，收尾整目录移入
-  回收站；不改真实 DSH 安装目录或用户会话。
+## 测试与验证
 
-## 边界与兼容
+`npm test` 为 117 项 `node:test` 用例（零运行时依赖），覆盖：
 
-- 辅助旁白是表达建议/服务尽力而为：可能过于笼统或不精确，不参与工具决策，不判断
-  任务是否完成，也不校核最终答复的语义或真实性。
-- 主模型在带工具步骤写出的全部可见文案会被丢弃；即使辅助模型失败也不恢复原文。
-  若希望保留主模型过程文字，使用 advisory 或关闭旁白。
-- 最终答复（无工具）原样通过；若主模型直接把草稿/计划当最终文本，插件不纠正、
-  不拦截。内部推演应留在原生 reasoning。
-- 辅助提供方可能收到最新用户请求和工具名；不要在该槽位选择不信任的提供方。关闭
-  narration 后完全不调用辅助模型。
-- 流缓冲影响最终答复逐 token 显示，不影响工具或最终完成状态。依赖 DSH 的
-  `llm/stream`、`auxiliary-model`、消息/StreamChunk 形状与 stable DOM 属性；升级
-  DSH 后应回归。兼容基线 DSH `0.3.0-rc.2` 及以上，本版真实回环在 `0.4.0-rc.1`。
-- 0.5.0 的 advisory-only 默认被 0.6.0 的 auxiliary 默认取代；advisory 与 strict
-  继续可用。历史强制/fallback 行为不再是默认路径。
+- 信封格式/类型/长度/格式/泄漏二次检查、工具步骤中性回退、合法 final 投影；
+- DeepSeek 重放元数据对齐与未知元数据省略；
+- 原始最终回复暂存、单次回放、新请求清理、不重复隐藏及 fail-open 标记只读；
+- 守卫预算内修复、耗尽原样回放、0 预算、工具步骤不检查不重试、下游 retry
+  优先、内部异常不抛错；
+- 默认 strict 仅注册三个非阻塞钩子；显式 advisory 无钩子；显式 auxiliary 保留
+  独立路径；持久化命令、状态与版本断言；历史分类器和门控模块单测。
+
+真实链路（DSH 0.4.0-rc.1 官方 headless CLI + 隔离 DSH_HOME + 临时符号链接 +
+本地 SSE mock，所有场景退出码 0、回合 `completed`）：
+
+1. **valid-final**：合法最终信封只提交内部正文；1 次主请求，无通知/重试。
+2. **valid-narration-with-tool**：合法旁白正文 + 真实 `get_goal` 调用/结果；工具后
+   合法最终答复原样显示。
+3. **invalid-narration-with-tool-still-runs**：未包旁白信封印章的主模型原文被隐藏，
+   仅显示中性提示；工具仍执行一次，随后最终答复正常；主请求总数 2。
+4. **invalid-final-repaired-in-budget**：非法最终草稿只暂扣，追加一次修复通知；
+   第二次合法最终答复成为唯一提交文本；原始草稿不在 stdout 或持久化可见消息。
+5. **invalid-final-budget-exhausted-fail-open**：连续三个非法/最终回复，两次修复
+   通知后预算耗尽；第三次真实回复原样提交，exit 0、completed；前两条隐藏尝试
+   不投影为可见消息。
+6. **invalid-final-zero-budget-fail-open**：预算 0 时首次非法最终回复直接原样
+   提交，exit 0、无通知、不重试。
+
+外部真实模型和桌面实例的加载核验在发布后另行记录；单元测试与本地 mock 证明的是
+协议、回放和 DSH 集成时序，不等同于对外部提供方生成内容的事实审查。

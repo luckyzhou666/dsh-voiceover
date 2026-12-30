@@ -9,9 +9,9 @@ import { createCommand } from '../lib/command.js'
 import { saveOverrides } from '../lib/state.js'
 import { makeRuntime, makeLogger } from '../support/helpers.js'
 
-test('configuration defaults to non-blocking auxiliary narration and validates explicit strict controls', () => {
+test('configuration defaults to non-blocking strict display and validates budgets and modes', () => {
   const config = normalizeConfig(undefined)
-  assert.equal(config.mode, 'auxiliary')
+  assert.equal(config.mode, 'strict')
   assert.equal(config.narration, true)
   assert.equal(config.gate, true)
   assert.equal(config.interrupt, true)
@@ -28,7 +28,8 @@ test('configuration defaults to non-blocking auxiliary narration and validates e
     assert.throws(() => normalizeConfig({ maxOutputRetries: bad }), /between 0 and 10/)
   }
   assert.throws(() => normalizeConfig({ narrative: true, narration: 'yes' }), /config\.narration must be a boolean/)
-  assert.throws(() => normalizeConfig({ mode: 'auto' }), /config\.mode must be one of auxiliary, advisory, strict/)
+  assert.throws(() => normalizeConfig({ mode: 'auto' }), /config\.mode must be one of strict, advisory, auxiliary/)
+  assert.equal(normalizeConfig({ mode: 'auxiliary' }).mode, 'auxiliary')
   assert.equal(normalizeConfig({ mode: 'advisory' }).mode, 'advisory')
   assert.equal(normalizeConfig({ mode: 'strict' }).mode, 'strict')
   assert.throws(() => normalizeConfig({ children: 'always' }), /config\.children must be one of/)
@@ -78,55 +79,54 @@ test('auxiliary prompt explains who writes narration and leaves the final answer
   assert.equal(buildPromptText({ mode: 'auxiliary', narration: false, gate: true, interrupt: true }), '')
 })
 
-test('strict opt-in keeps the legacy visible-output envelope and private reasoning rules', () => {
+test('strict default states a non-blocking display envelope, privacy boundary and fail-open completion', () => {
   const text = buildPromptText({ mode: 'strict', narration: true, gate: false, interrupt: false })
-  assert.match(text, /strict visible-output envelope/)
-  assert.match(text, /withholds raw, unwrapped, malformed or misplaced text/)
+  assert.match(text, /^## dsh-voiceover visible output display \(non-blocking strict\)/)
+  assert.match(text, /Visible output display envelope \(non-blocking\)/)
   assert.match(text, /<dsh-voiceover kind="narration">/)
   assert.match(text, /<dsh-voiceover kind="final">/)
-  assert.match(text, /one single line of polished, concrete, user-facing prose/)
+  assert.match(text, /single line of polished, concrete, user-facing prose/)
   assert.match(text, /usually one sentence and at most 300 characters/)
-  assert.match(text, /No line breaks, headings, lists, tables, code fences or quoted logs inside a narration envelope/)
-  assert.match(text, /each reply must contain exactly one complete outer envelope/i)
+  assert.match(text, /no line breaks, headings, lists, tables, code fences or quoted logs/)
+  assert.match(text, /wrap the reply's visible text in exactly one complete outer envelope/)
   assert.match(text, /Do not wrap the envelope itself in backticks or a code fence/)
-  assert.match(text, /Private reasoning belongs only in the native reasoning channel/)
-  assert.match(text, /Never expose private working notes/)
+  assert.match(text, /PRIVACY: keep private reasoning, working notes, self-corrections/)
   assert.match(text, /chain-of-thought/)
-  assert.match(text, /thought-like or planning text inside an envelope is still leaked working material and will be rejected/)
-  assert.match(text, /automatic output-repair notice/)
+  assert.match(text, /Put them only in the native reasoning channel/)
+  assert.match(text, /DISPLAY ONLY/)
+  assert.match(text, /Tool calls always execute normally/)
+  assert.match(text, /never blocked, retried or replaced because of prose formatting/)
+  assert.match(text, /hides that step's visible text and shows a neutral progress note while the tools keep running/)
+  assert.match(text, /original reply is handed to DSH unchanged with a format warning/)
+  assert.match(text, /task still finishes normally/)
   assert.match(text, /do not quote or continue the discarded draft/i)
-  assert.match(text, /plugin withholds your draft and ends the turn with a fixed user-facing fallback notice/)
-  assert.match(text, /instead of exposing the text or turning the run into an error/)
-  assert.doesNotMatch(text, /Do not narrate read-only actions/)
-  assert.doesNotMatch(text, /Ask instead of guessing/)
+  assert.doesNotMatch(text, /fixed user-facing fallback notice|withheld from the user|will be rejected|withholds raw/)
 })
 
-test('prompt switches and cache-safe section format are retained', () => {
+test('narration off removes the strict display prompt and prompt stays a single cache-safe section', () => {
   assert.equal(buildPromptText({ mode: 'strict', narration: false, gate: false, interrupt: false }), '')
   const all = buildPromptText({ mode: 'strict', narration: true, gate: true, interrupt: true })
-  assert.ok(all.startsWith('## dsh-voiceover policy'))
-  assert.match(all, /^1\. Visible process narration/m)
-  assert.match(all, /^2\. Ask instead of guessing/m)
-  assert.match(all, /^3\. Gated irreversible actions/m)
-  assert.match(all, /^4\. The newest instruction wins/m)
-  const gateOnly = buildPromptText({ mode: 'strict', narration: false, gate: true, interrupt: false })
-  assert.doesNotMatch(gateOnly, /Visible process narration/)
-  assert.match(gateOnly, /^1\. Ask instead of guessing/m)
+  assert.ok(all.startsWith('## dsh-voiceover visible output display (non-blocking strict)'))
+  assert.match(all, /^1\. Visible output display envelope/m)
+  assert.equal(all.split('## dsh-voiceover').length, 2, 'exactly one prompt section')
+  assert.equal(all, buildPromptText({ mode: 'strict', narration: true }))
 })
 
-test('/narrator status reports default auxiliary narration and leaves compact client presentation non-blocking', () => {
+test('/narrator status reports the default non-blocking strict display layer and its budgets', () => {
   const runtime = makeRuntime()
   const command = createCommand({ runtime })
   const result = command.handler({ rawInput: 'status' })
   assert.equal(result.kind, 'success')
-  assert.match(result.text, /运行模式: auxiliary（辅助模型旁白）；主模型专注任务与工具.*最终答复原样通过.*不拦截、不扣留、不重试、不替换任务结果/)
-  assert.match(result.text, /旁白生成: 已开启；使用 DSH 辅助模型配置中的“旁白生成”槽位（默认跟随辅助模型）；失败或超时只省略旁白，不影响工具与最终答复/)
-  assert.match(result.text, /过程呈现: Web 客户端把中间助手正文渲染为紧凑旁白行；这只影响外观，最终答复保持原样/)
-  assert.match(result.text, /旁白 narration: on/)
-  assert.match(result.text, /gate: on（默认；仅 strict 模式生效）/)
-  assert.doesNotMatch(result.text, /强制门禁:|最多自动重写|安全降级/)
+  assert.match(result.text, /运行模式: strict（非阻塞展示层）；格式校验只影响可见正文的展示，工具调用始终放行，任务不因旁白格式失败/)
+  assert.match(result.text, /带工具步骤: 合法旁白信封只显示内部短句；缺省或格式不对时隐藏该步主模型正文并显示中性进度提示，不回写、不重试、不阻断工具/)
+  assert.match(result.text, /最终答复: 无工具调用的候选最终回复若不符合展示信封，最多自动重写 2 次；耗尽后把真实回复原样交给 DSH 收尾（可能带格式警告），不抛错、不替换固定降级文案，任务正常完成/)
+  assert.match(result.text, /透明兜底: 格式判断或内部展示逻辑发生异常时原样放行，只记录诊断；插件不会把普通会话变成运行错误/)
+  assert.match(result.text, /过程呈现: Web 客户端把中间助手正文渲染为紧凑旁白行/)
+  assert.match(result.text, /旁白 narration: on（默认）/)
+  assert.match(result.text, /gate: on（默认）/)
+  assert.doesNotMatch(result.text, /强制门禁:|安全降级说明收尾/)
   const narrationOff = createCommand({ runtime: makeRuntime({ settings: { narration: false } }) })
-  assert.match(narrationOff.handler({ rawInput: 'status' }).text, /旁白生成: 已关闭；不调用辅助模型、不生成旁白，主模型流原样通过/)
+  assert.match(narrationOff.handler({ rawInput: 'status' }).text, /带工具步骤: 旁白展示已关闭；工具调用照常执行，主模型过程正文不展示/)
 })
 
 test('/narrator status for explicit advisory still reports suggestion-only behavior', () => {
@@ -143,19 +143,24 @@ test('/narrator status for explicit advisory still reports suggestion-only behav
   assert.match(narrationOff.handler({ rawInput: 'status' }).text, /旁白建议: 已关闭；不注入模型提示、过程样式或任何拦截/)
 })
 
-test('/narrator status labels legacy controls as strict-only when explicitly opted in', () => {
+test('/narrator status labels legacy controls as strict-only in advisory and auxiliary modes', () => {
+  for (const mode of ['advisory', 'auxiliary']) {
+    const status = createCommand({ runtime: makeRuntime({ config: { mode, narration: true } }) }).handler({ rawInput: 'status' }).text
+    assert.match(status, /gate: on（默认；仅 strict 模式生效）/)
+    assert.match(status, /choose — only strict|interrupt: on（默认；仅 strict 模式生效）|children: report（默认；仅 strict 模式生效）/)
+  }
+})
+
+test('/narrator status reports zero repair budget and auxiliary opt-in status accurately', () => {
   const strict = makeRuntime({ config: { mode: 'strict' } })
-  strict.settings.mode = 'strict'
   const strictStatus = createCommand({ runtime: strict }).handler({ rawInput: 'status' }).text
-  assert.match(strictStatus, /运行模式: strict（配置中显式启用）/)
-  assert.match(strictStatus, /强制门禁:.*最多拦截 2 次/)
-  assert.match(strictStatus, /纯旁白回复:.*最多自动续行 2 次/)
-  assert.match(strictStatus, /输出校验:.*强制可见输出信封.*最多自动重写 2 次.*仍不合规时隐藏原文并以安全降级说明收尾，不打断任务/)
-  assert.match(strictStatus, /可见输出协议:.*带工具调用只放行单行短旁白.*无工具调用只放行最终答复/)
-  const promptOnly = createCommand({ runtime: makeRuntime({ config: { mode: 'strict', maxNarrationContinuations: 0 } }) })
-  assert.match(promptOnly.handler({ rawInput: 'status' }).text, /仅提示词（maxNarrationContinuations=0）/)
+  assert.match(strictStatus, /运行模式: strict（非阻塞展示层）/)
   const promptOnlyOutput = createCommand({ runtime: makeRuntime({ config: { mode: 'strict', maxOutputRetries: 0 } }) })
-  assert.match(promptOnlyOutput.handler({ rawInput: 'status' }).text, /可见输出信封仍强制生效；maxOutputRetries=0 时不自动重试，违规原文仍被隐藏并以安全降级说明收尾/)
+  assert.match(promptOnlyOutput.handler({ rawInput: 'status' }).text, /最终答复: maxOutputRetries=0 时不自动重写；仍不符合展示信封的真实回复原样交给 DSH 收尾并附格式警告，不抛错、不替换固定文案，任务正常完成/)
+  const auxiliary = createCommand({ runtime: makeRuntime({ config: { mode: 'auxiliary' } }) })
+  const auxiliaryStatus = auxiliary.handler({ rawInput: 'status' }).text
+  assert.match(auxiliaryStatus, /运行模式: auxiliary（辅助模型旁白）；主模型专注任务与工具.*最终答复原样通过.*不拦截、不扣留、不重试、不替换任务结果/)
+  assert.match(auxiliaryStatus, /旁白生成: 已开启；使用 DSH 辅助模型配置中的“旁白生成”槽位/)
 })
 
 test('/narrator toggles persist only explicit overrides and reset clears them', () => {
