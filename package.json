@@ -1,7 +1,7 @@
 {
   "name": "dsh-voiceover",
-  "version": "0.5.0",
-  "description": "Optional, non-blocking narration reminders for DeepSeek Harness agents, with compact process-row presentation. Advisory is the default; strict interception is an explicit opt-in.",
+  "version": "0.6.0",
+  "description": "Auxiliary-model narration for DeepSeek Harness agents with compact process-row presentation. The main model stays focused on tools and the final answer; advisory and strict modes remain explicit alternatives.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "author": "luckyzhou666 (https://github.com/luckyzhou666)",

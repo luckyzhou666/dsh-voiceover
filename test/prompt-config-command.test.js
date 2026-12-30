@@ -9,9 +9,9 @@ import { createCommand } from '../lib/command.js'
 import { saveOverrides } from '../lib/state.js'
 import { makeRuntime, makeLogger } from '../support/helpers.js'
 
-test('configuration defaults to non-blocking advisory and validates explicit strict controls', () => {
+test('configuration defaults to non-blocking auxiliary narration and validates explicit strict controls', () => {
   const config = normalizeConfig(undefined)
-  assert.equal(config.mode, 'advisory')
+  assert.equal(config.mode, 'auxiliary')
   assert.equal(config.narration, true)
   assert.equal(config.gate, true)
   assert.equal(config.interrupt, true)
@@ -28,7 +28,8 @@ test('configuration defaults to non-blocking advisory and validates explicit str
     assert.throws(() => normalizeConfig({ maxOutputRetries: bad }), /between 0 and 10/)
   }
   assert.throws(() => normalizeConfig({ narrative: true, narration: 'yes' }), /config\.narration must be a boolean/)
-  assert.throws(() => normalizeConfig({ mode: 'auto' }), /config\.mode must be one of advisory, strict/)
+  assert.throws(() => normalizeConfig({ mode: 'auto' }), /config\.mode must be one of auxiliary, advisory, strict/)
+  assert.equal(normalizeConfig({ mode: 'advisory' }).mode, 'advisory')
   assert.equal(normalizeConfig({ mode: 'strict' }).mode, 'strict')
   assert.throws(() => normalizeConfig({ children: 'always' }), /config\.children must be one of/)
   assert.throws(() => normalizeConfig({ irreversibleBash: ['[broken'] }), /invalid regular expression/)
@@ -61,7 +62,20 @@ test('advisory prompt is ordinary optional guidance without tags, interception o
   assert.match(text, /Keep private reasoning.*native hidden reasoning channel/)
   assert.doesNotMatch(text, /<dsh-voiceover|NARRATOR-NO-NARRATION|NARRATOR-GATE|withheld|withholds|fallback|MUST|automatic output-repair/)
   assert.equal(buildPromptText({ mode: 'advisory', narration: false, gate: true, interrupt: true }), '')
-  assert.ok(buildPromptText({ narration: true, gate: false, interrupt: false }).includes('optional reminders'))
+  assert.ok(buildPromptText({ mode: 'advisory', narration: true, gate: false, interrupt: false }).includes('optional reminders'))
+})
+
+test('auxiliary prompt explains who writes narration and leaves the final answer unchanged', () => {
+  const text = buildPromptText({ mode: 'auxiliary', narration: true, gate: true, interrupt: true })
+  assert.match(text, /^## dsh-voiceover auxiliary narration/)
+  assert.match(text, /A separate auxiliary model writes the brief process narration/)
+  assert.match(text, /Focus on completing the task and calling the tools you need/)
+  assert.match(text, /discarded and replaced by one short narration/)
+  assert.match(text, /never blocks, retries or replaces your tool calls/)
+  assert.match(text, /Keep private reasoning.*native hidden reasoning channel/)
+  assert.match(text, /final answer normally in visible text; it is shown unchanged/)
+  assert.doesNotMatch(text, /<dsh-voiceover|NARRATOR-|withholds|withheld|fallback|MUST|automatic output-repair/)
+  assert.equal(buildPromptText({ mode: 'auxiliary', narration: false, gate: true, interrupt: true }), '')
 })
 
 test('strict opt-in keeps the legacy visible-output envelope and private reasoning rules', () => {
@@ -100,8 +114,23 @@ test('prompt switches and cache-safe section format are retained', () => {
   assert.match(gateOnly, /^1\. Ask instead of guessing/m)
 })
 
-test('/narrator status reports default advisory and leaves compact client presentation non-blocking', () => {
+test('/narrator status reports default auxiliary narration and leaves compact client presentation non-blocking', () => {
   const runtime = makeRuntime()
+  const command = createCommand({ runtime })
+  const result = command.handler({ rawInput: 'status' })
+  assert.equal(result.kind, 'success')
+  assert.match(result.text, /运行模式: auxiliary（辅助模型旁白）；主模型专注任务与工具.*最终答复原样通过.*不拦截、不扣留、不重试、不替换任务结果/)
+  assert.match(result.text, /旁白生成: 已开启；使用 DSH 辅助模型配置中的“旁白生成”槽位（默认跟随辅助模型）；失败或超时只省略旁白，不影响工具与最终答复/)
+  assert.match(result.text, /过程呈现: Web 客户端把中间助手正文渲染为紧凑旁白行；这只影响外观，最终答复保持原样/)
+  assert.match(result.text, /旁白 narration: on/)
+  assert.match(result.text, /gate: on（默认；仅 strict 模式生效）/)
+  assert.doesNotMatch(result.text, /强制门禁:|最多自动重写|安全降级/)
+  const narrationOff = createCommand({ runtime: makeRuntime({ settings: { narration: false } }) })
+  assert.match(narrationOff.handler({ rawInput: 'status' }).text, /旁白生成: 已关闭；不调用辅助模型、不生成旁白，主模型流原样通过/)
+})
+
+test('/narrator status for explicit advisory still reports suggestion-only behavior', () => {
+  const runtime = makeRuntime({ config: { mode: 'advisory' } })
   const command = createCommand({ runtime })
   const result = command.handler({ rawInput: 'status' })
   assert.equal(result.kind, 'success')
@@ -110,7 +139,7 @@ test('/narrator status reports default advisory and leaves compact client presen
   assert.match(result.text, /过程呈现:.*紧凑旁白行；这只影响外观/)
   assert.match(result.text, /旁白 narration: on/)
   assert.doesNotMatch(result.text, /强制门禁:|最多自动重写|安全降级/)
-  const narrationOff = createCommand({ runtime: makeRuntime({ settings: { narration: false } }) })
+  const narrationOff = createCommand({ runtime: makeRuntime({ config: { mode: 'advisory' }, settings: { narration: false } }) })
   assert.match(narrationOff.handler({ rawInput: 'status' }).text, /旁白建议: 已关闭；不注入模型提示、过程样式或任何拦截/)
 })
 
