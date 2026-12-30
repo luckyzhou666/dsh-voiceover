@@ -410,7 +410,7 @@ test('turn reset clears output retry state and any uncommitted attempt', () => {
   assert.equal(state.outputFallbackUsed, false)
 })
 
-test('plugin apply registers the live stream and request-finish guard hooks', async () => {
+test('explicit strict plugin apply registers the live stream and request-finish guard hooks', async () => {
   const hooks = new Map()
   const ctx = {
     logger: makeLogger(),
@@ -419,7 +419,7 @@ test('plugin apply registers the live stream and request-finish guard hooks', as
     on(name, handler) { hooks.set(name, handler); return () => {} },
     effect(callback) { return callback() },
   }
-  applyPlugin(ctx, {})
+  applyPlugin(ctx, { mode: 'strict' })
   assert.equal(typeof hooks.get('agent/assistant-stream'), 'function')
   assert.equal(typeof hooks.get('agent/request-finish'), 'function')
   assert.equal(typeof hooks.get('llm/stream'), 'function')

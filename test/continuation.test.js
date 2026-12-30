@@ -240,7 +240,7 @@ test('steer or log failures fail open with a warning and never throw through tur
   assert.ok(brokenLogger.warnings.some(line => line.includes('failed to read session events')))
 })
 
-test('plugin apply registers the turn-stopping recovery hook', async () => {
+test('explicit strict plugin apply registers the turn-stopping recovery hook', async () => {
   const hooks = new Map()
   const ctx = {
     logger: makeLogger(),
@@ -249,7 +249,7 @@ test('plugin apply registers the turn-stopping recovery hook', async () => {
     on(name, handler) { hooks.set(name, handler); return () => {} },
     effect(callback) { return callback() },
   }
-  applyPlugin(ctx, { maxNarrationContinuations: 1 })
+  applyPlugin(ctx, { mode: 'strict', maxNarrationContinuations: 1 })
   assert.equal(typeof hooks.get('agent/turn-stopping'), 'function')
   const agent = makeSteerAgent(createSession([textEvent(0, '我先检查插件配置。')]))
   assert.equal(await hooks.get('agent/turn-stopping')(stopping(agent)), true)

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0 — advisory by default; strict interception is explicit opt-in
+
+- **Default to reminders and suggestions, not enforcement**: `mode` now
+  defaults to `advisory`. The host contributes only optional ordinary-prose
+  narration advice and `/narrator`; it registers no stream, tool, retry,
+  turn-stopping or completion hooks. Normal answers pass through unchanged;
+  there is no withholding, rewriting, fixed fallback replacement, automatic
+  retry or format-triggered run failure.
+- **No protocol tags in the default prompt**: advisory guidance asks for a
+  brief plain-text sentence only when useful, explicitly allows skipping it,
+  and tells the model to keep private reasoning hidden. It never mentions or
+  requires `<dsh-voiceover>` envelopes.
+- **Opt-in compatibility only**: the previous strict gate, continuation and
+  output-protocol machinery is registered only when configuration explicitly
+  says `mode: strict`. Legacy truthy toggles and persisted `/narrator`
+  overrides cannot enable it. `/narrator status` reports advisory and marks
+  strict-only settings. The 0.4.7 safe fallback stays available only to
+  explicit strict users; it is no longer the default experience.
+- **Docs and workspace guidance simplify**: README, architecture and
+  AGENTS.md recommend ordinary prose without protocol labels. Tests cover
+  default non-interception, advisory/strict prompt separation, status and
+  explicit strict wiring (94 total).
+
 ## 0.4.7 — bounded safe fallback instead of a turn-fatal error
 
 - **Keep invalid drafts hidden without crashing the turn**: after the default
