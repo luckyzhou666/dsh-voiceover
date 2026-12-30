@@ -9,11 +9,12 @@ import { createSession, makeAgent, makeLogger, makeRuntime } from '../support/he
 const LEAK = '本地进度说明已完成。\nWait again, I need ensure my output includes text. I will put commentary in the same reply, then call the tools. Let\'s produce now. Proceed.'
 const NARRATION_ONLY = '我先检查配置文件，然后继续。'
 
-function harness({ config = {}, settings = {}, protocolFailure } = {}) {
+function harness({ config = {}, settings = {}, protocolFailure, armFallbackResult = true } = {}) {
   const runtime = makeRuntime({ config, settings })
   const agents = createAgentState()
   const logger = makeLogger()
   let pendingViolation = protocolFailure
+  const armedSignals = []
   const guard = createOutputGuard({
     runtime,
     agents,
@@ -23,10 +24,14 @@ function harness({ config = {}, settings = {}, protocolFailure } = {}) {
       pendingViolation = undefined
       return violation
     },
+    armFallback(signal) {
+      armedSignals.push(signal)
+      return armFallbackResult
+    },
   })
   const session = createSession()
   const agent = makeAgent(session)
-  return { runtime, agents, logger, guard, session, agent }
+  return { runtime, agents, logger, guard, session, agent, armedSignals }
 }
 
 function begin(guard, agent, { id = 'attempt-1', turn = 1, step = 1 } = {}) {
@@ -166,22 +171,50 @@ test('narration-only and empty replies are retried with a notice specific to the
   }
 })
 
-test('leaked notes fail closed when the retry budget is exhausted', async () => {
-  const { guard, agent, agents, logger } = harness({ config: { maxOutputRetries: 1 } })
+test('leaked notes switch to a deterministic safe fallback when the retry budget is exhausted', async () => {
+  const { guard, agent, agents, logger, armedSignals } = harness({ config: { maxOutputRetries: 1 } })
   feedText(guard, agent, LEAK, { id: 'bad-1' })
   const first = await guard.onRequestFinish(finish(agent, { id: 'bad-1' }), accept)
   await first.beforeResend()
   feedText(guard, agent, LEAK, { id: 'bad-2', step: 2 })
-  await assert.rejects(
-    () => guard.onRequestFinish(finish(agent, { id: 'bad-2', step: 2 }), accept),
-    /visible reply rejected after 1 repair attempts; leaked working notes were not committed/,
-  )
+  const exhausted = finish(agent, { id: 'bad-2', step: 2 })
+  const decision = await guard.onRequestFinish(exhausted, accept)
+  assert.equal(decision.kind, 'retry')
+  assert.equal(typeof decision.beforeResend, 'function')
+  assert.deepEqual(armedSignals, [exhausted.signal])
   const state = agents.get(agent)
   assert.equal(state.outputRetryCount, 1)
   assert.equal(state.outputRetryWarned, true)
+  assert.equal(state.outputFallbackUsed, true)
+  assert.equal(agent.appended.length, 1)
+  assert.equal(await decision.beforeResend(), undefined)
   assert.equal(agent.appended.length, 1)
   assert.equal(logger.warnings.length, 1)
-  assert.match(logger.warnings[0], /rejecting the attempt/)
+  assert.match(logger.warnings[0], /leaked working notes after 1 repair attempts; withholding it and switching to a safe fallback/)
+
+  const sentinel = { kind: 'allow-downstream' }
+  assert.equal(await guard.onRequestFinish(exhausted, async () => sentinel), sentinel)
+  assert.equal(armedSignals.length, 1)
+  assert.equal(logger.warnings.length, 1)
+})
+
+test('strict exhaustion degrades downstream without throwing when a fallback cannot be armed', async () => {
+  const { guard, agent, agents, logger, armedSignals } = harness({
+    config: { maxOutputRetries: 0 },
+    armFallbackResult: false,
+  })
+  feedText(guard, agent, LEAK)
+  const sentinel = { kind: 'allow-downstream' }
+  assert.equal(await guard.onRequestFinish(finish(agent), async () => sentinel), sentinel)
+  const state = agents.get(agent)
+  assert.equal(armedSignals.length, 1)
+  assert.equal(state.outputFallbackUsed, false)
+  assert.equal(state.outputRetryWarned, true)
+  assert.equal(state.outputRetryCount, 0)
+  assert.equal(agent.appended.length, 0)
+  assert.equal(logger.warnings.length, 2)
+  assert.match(logger.warnings[0], /with automatic repair disabled; withholding it and switching to a safe fallback/)
+  assert.match(logger.warnings[1], /safe output fallback is unavailable; allowing only the already-sanitized attempt downstream/)
 })
 
 test('non-leaking output repair fails open after its budget and warns once', async () => {
@@ -208,34 +241,39 @@ test('downstream retry decisions are respected without issuing another retry', a
   assert.equal(agent.appended.length, 0)
 })
 
-test('zero budget still rejects strict violations while soft recovery and disabled narration are skipped', async () => {
+test('zero budget still withholds strict violations via safe fallback while soft recovery and disabled narration are skipped', async () => {
   const disabled = harness({ settings: { narration: false } })
   feedText(disabled.guard, disabled.agent, LEAK)
   assert.equal(await disabled.guard.onRequestFinish(finish(disabled.agent), accept), undefined)
   assert.equal(disabled.agent.appended.length, 0)
+  assert.equal(disabled.armedSignals.length, 0)
 
   const zeroLeak = harness({ config: { maxOutputRetries: 0 } })
   feedText(zeroLeak.guard, zeroLeak.agent, LEAK)
-  await assert.rejects(
-    () => zeroLeak.guard.onRequestFinish(finish(zeroLeak.agent), accept),
-    /visible reply rejected with automatic repair disabled; leaked working notes were not committed/,
-  )
+  const zeroLeakDecision = await zeroLeak.guard.onRequestFinish(finish(zeroLeak.agent), accept)
+  assert.equal(zeroLeakDecision.kind, 'retry')
+  assert.equal(typeof zeroLeakDecision.beforeResend, 'function')
+  assert.equal(zeroLeak.armedSignals.length, 1)
+  assert.equal(zeroLeak.agents.get(zeroLeak.agent).outputFallbackUsed, true)
   assert.equal(zeroLeak.agent.appended.length, 0)
   assert.equal(zeroLeak.logger.warnings.length, 1)
+  assert.match(zeroLeak.logger.warnings[0], /automatic repair disabled; withholding it and switching to a safe fallback/)
 
   const zeroProtocol = harness({ config: { maxOutputRetries: 0 }, protocolFailure: { reason: 'missing-envelope' } })
   feedText(zeroProtocol.guard, zeroProtocol.agent, '普通正文，不是合法信封。')
-  await assert.rejects(
-    () => zeroProtocol.guard.onRequestFinish(finish(zeroProtocol.agent), accept),
-    /visible reply rejected with automatic repair disabled; the required output envelope was not satisfied or raw text was withheld/,
-  )
+  const zeroProtocolDecision = await zeroProtocol.guard.onRequestFinish(finish(zeroProtocol.agent), accept)
+  assert.equal(zeroProtocolDecision.kind, 'retry')
+  assert.equal(zeroProtocol.armedSignals.length, 1)
+  assert.equal(zeroProtocol.agents.get(zeroProtocol.agent).outputFallbackUsed, true)
   assert.equal(zeroProtocol.agent.appended.length, 0)
   assert.equal(zeroProtocol.logger.warnings.length, 1)
+  assert.match(zeroProtocol.logger.warnings[0], /output envelope was not satisfied with automatic repair disabled; withholding it and switching to a safe fallback/)
 
   const zeroSoft = harness({ config: { maxOutputRetries: 0 } })
   feedText(zeroSoft.guard, zeroSoft.agent, NARRATION_ONLY)
   assert.equal(await zeroSoft.guard.onRequestFinish(finish(zeroSoft.agent), accept), undefined)
   assert.equal(zeroSoft.agent.appended.length, 0)
+  assert.equal(zeroSoft.armedSignals.length, 0)
 
   const { guard, agent, agents, logger } = harness()
   feedText(guard, agent, LEAK, { id: 'skip-1' })
@@ -280,18 +318,21 @@ test('a protocol violation retries with envelope guidance even when the visible 
   assert.deepEqual(logger.warnings, [])
 })
 
-test('repeated protocol violations reject the attempt after the repair budget', async () => {
+test('repeated protocol violations switch to a safe fallback after the repair budget', async () => {
   let violations = 3
   const runtime = makeRuntime()
   const agents = createAgentState()
   const logger = makeLogger()
+  const armedSignals = []
   const guard = createOutputGuard({
     runtime,
     agents,
     logger,
     takeProtocolViolation: () => (violations-- > 0 ? { reason: 'missing-envelope' } : undefined),
+    armFallback: signal => { armedSignals.push(signal); return true },
   })
   const agent = makeAgent(createSession())
+  let exhaustedSignal
   for (let step = 1; step <= 3; step += 1) {
     feedText(guard, agent, '普通正文没有信封。', { id: `protocol-${step}`, step })
     const finishPayload = finish(agent, { id: `protocol-${step}`, step })
@@ -300,15 +341,22 @@ test('repeated protocol violations reject the attempt after the repair budget', 
       assert.equal(decision.kind, 'retry')
       await decision.beforeResend()
     } else {
-      await assert.rejects(
-        () => guard.onRequestFinish(finishPayload, accept),
-        /visible reply rejected after 2 repair attempts; the required output envelope was not satisfied or raw text was withheld/,
-      )
+      const decision = await guard.onRequestFinish(finishPayload, accept)
+      assert.equal(decision.kind, 'retry')
+      assert.equal(typeof decision.beforeResend, 'function')
+      exhaustedSignal = finishPayload.signal
     }
   }
   assert.equal(agent.appended.length, 2)
+  assert.deepEqual(armedSignals, [exhaustedSignal])
+  assert.equal(agents.get(agent).outputFallbackUsed, true)
   assert.equal(logger.warnings.length, 1)
-  assert.equal(logger.warnings.filter(item => /output envelope was not satisfied after 2 repair attempts/.test(item)).length, 1)
+  assert.equal(logger.warnings.filter(item => /output envelope was not satisfied after 2 repair attempts; withholding it and switching to a safe fallback/.test(item)).length, 1)
+
+  feedText(guard, agent, '普通正文没有信封。', { id: 'protocol-4', step: 4 })
+  const sentinel = { kind: 'allow-downstream' }
+  assert.equal(await guard.onRequestFinish(finish(agent, { id: 'protocol-4', step: 4 }), async () => sentinel), sentinel)
+  assert.equal(armedSignals.length, 1)
 })
 
 test('end frames and mismatched frames do not overwrite or clear the active draft', async () => {
@@ -351,6 +399,7 @@ test('turn reset clears output retry state and any uncommitted attempt', () => {
   const state = agents.get(agent)
   state.outputRetryCount = 2
   state.outputRetryWarned = true
+  state.outputFallbackUsed = true
   assert.ok(state.outputAttempt)
   const gate = createGate({ runtime, agents })
   gate.resetTurn({ agent, turn: 7 })
@@ -358,6 +407,7 @@ test('turn reset clears output retry state and any uncommitted attempt', () => {
   assert.equal(state.outputAttempt, undefined)
   assert.equal(state.outputRetryCount, 0)
   assert.equal(state.outputRetryWarned, false)
+  assert.equal(state.outputFallbackUsed, false)
 })
 
 test('plugin apply registers the live stream and request-finish guard hooks', async () => {

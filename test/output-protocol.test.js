@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  createSafeFallbackChunks,
   createOutputProtocol,
   isVoiceoverModelRequest,
+  SAFE_OUTPUT_FALLBACK,
   sanitizeBufferedChunks,
   sanitizeModelOutput,
 } from '../lib/output-protocol.js'
@@ -253,4 +255,54 @@ test('unexpected sanitizer failure withholds visible text, preserves hidden chan
   assert.deepEqual(protocol.takeViolation(options.signal), { reason: 'internal-protocol-error' })
   assert.equal(logger.warnings.length, 1)
   assert.match(logger.warnings[0], /output protocol failed; withholding visible text/)
+})
+
+test('armed fallback replaces the next main stream completely without calling upstream', async () => {
+  const options = requestOptions()
+  const protocol = createOutputProtocol({ runtime: makeRuntime() })
+  assert.equal(protocol.armFallback(options.signal), true)
+  let upstreamCalls = 0
+  const output = await collect(protocol.onModelStream(options, () => {
+    upstreamCalls += 1
+    return rawChunks(final())
+  }))
+  assert.equal(upstreamCalls, 0)
+  assert.deepEqual(output, createSafeFallbackChunks(SAFE_OUTPUT_FALLBACK))
+  assert.deepEqual(output.map(chunk => chunk.type), ['block-start', 'text-delta', 'block-end', 'finish'])
+  assert.equal(output[1].text, SAFE_OUTPUT_FALLBACK)
+  assert.equal(output[2].block.text, SAFE_OUTPUT_FALLBACK)
+  assert.match(output[1].text, /原始草稿已隐藏/)
+  assert.match(output[1].text, /The raw draft was withheld/)
+  assert.deepEqual(output[3].reason, { kind: 'stop' })
+  assert.equal(protocol.takeViolation(options.signal), undefined)
+})
+
+test('an armed fallback ignores auxiliary calls and is consumed exactly once', async () => {
+  const options = requestOptions()
+  const protocol = createOutputProtocol({ runtime: makeRuntime() })
+  assert.equal(protocol.armFallback(options.signal), true)
+  const auxiliary = await collect(protocol.onModelStream({ ...options, purpose: 'session-title' }, () => rawChunks('辅助标题')))
+  assert.equal(auxiliary.find(chunk => chunk.type === 'text-delta').text, '辅助标题')
+  let upstreamCalls = 0
+  const fallback = await collect(protocol.onModelStream(options, () => {
+    upstreamCalls += 1
+    return rawChunks(final())
+  }))
+  assert.equal(upstreamCalls, 0)
+  assert.equal(fallback.find(chunk => chunk.type === 'text-delta').text, SAFE_OUTPUT_FALLBACK)
+  const normal = await collect(protocol.onModelStream(options, () => {
+    upstreamCalls += 1
+    return rawChunks(final())
+  }))
+  assert.equal(upstreamCalls, 1)
+  assert.equal(normal.find(chunk => chunk.type === 'text-delta').text, FINAL)
+})
+
+test('the fallback protocol validates signals and supports deterministic custom wording', async () => {
+  const protocol = createOutputProtocol({ runtime: makeRuntime(), fallbackText: '固定降级说明。' })
+  for (const invalid of [undefined, null, 'signal', 42]) assert.equal(protocol.armFallback(invalid), false)
+  const options = requestOptions()
+  assert.equal(protocol.armFallback(options.signal), true)
+  const output = await collect(protocol.onModelStream(options, () => { throw new Error('upstream must not be called') }))
+  assert.deepEqual(output, createSafeFallbackChunks('固定降级说明。'))
 })

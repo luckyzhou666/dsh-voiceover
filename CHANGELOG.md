@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.4.7 — bounded safe fallback instead of a turn-fatal error
+
+- **Keep invalid drafts hidden without crashing the turn**: after the default
+  two repair attempts, and when automatic repair is disabled with
+  `maxOutputRetries: 0`, a strict protocol violation or detected leaked draft
+  is still never committed. Instead of throwing the rejection error that
+  aborted the whole run in 0.4.6, the pre-commit guard now arms a one-shot
+  fallback for the matching request signal and returns one native retry
+  without another model call or corrective notice. The model-stream
+  middleware recognises the armed signal and emits only a fixed, visible
+  safe-fallback text block with a normal `stop` reason. DSH then commits that
+  plain notice and completes the turn normally.
+- **Explicit, honest user-facing degradation**: the notice is
+  `本轮没有生成可安全展示的最终答复。原始草稿已隐藏，以免内部推演混入正文；请重试或继续本任务。`
+  followed by `This turn did not produce a verified final answer. The raw
+  draft was withheld; please retry or continue the task.` It explains that
+  the draft was hidden and asks the user to retry or continue; it does not
+  claim that the task succeeded and never includes rejected model text. The
+  fallback is bounded to once per turn, while ordinary in-budget repairs and
+  successful final answers are unchanged.
+- **Defensive failure boundaries**: arming stores only the signal in a
+  `WeakSet`, not the draft. If the fallback cannot be armed or was already
+  used, the guard warns and hands back the already-sanitized downstream
+  result without throwing or restoring withheld text. Guard validation
+  errors are likewise reported and fail open only to sanitized output. Soft
+  issues such as an empty reply or unfinished narration keep their existing
+  bounded continuation path instead of ending in the strict fallback.
+- **Regression coverage and real-loop evidence**: the zero-dependency suite
+  grew from 84 to 88 tests, adding fallback arming/idempotence and missing
+  interface cases, one-shot replacement of the next main stream without
+  calling the upstream provider, auxiliary calls not consuming the fallback,
+  and reset of per-turn fallback state. Against real DSH `0.4.0-rc.1` in
+  isolated headless homes, six end-to-end scenarios passed: a clean final
+  completes on one main request; an unwrapped or tagged draft is withheld and
+  repaired into a clean final; exhausting three invalid replies exits `0`
+  with only the fixed fallback committed, empty hidden attempts, two repair
+  notices, an unused fourth queued upstream reply, and no draft sentinels in
+  stdout, stderr or the decompressed session; a zero-budget violation exits
+  `0` with one main request and no notice; and a valid narration envelope
+  with a real `get_goal` call still produces clean narration, tool result and
+  final answer. Neither the old rejection error nor a fatal run failure
+  occurs in the exhaustion paths.
+- **Workspace guidance**: the local workspace `AGENTS.md` now states the
+  visible-output envelope rules explicitly for sessions where the
+  `dsh-voiceover policy` is loaded, including narration/final shapes and
+  what to do after repair or continuation notices. These instructions are
+  active only while the plugin is enabled and do not change plugin behavior
+  or bypass the host-side validation.
+
 ## 0.4.6 — structural visible-output envelope
 
 - **Enforce an explicit protocol at the model-stream boundary**: the lexical
