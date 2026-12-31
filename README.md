@@ -106,6 +106,7 @@ npm install dsh-voiceover
   4. **invalid-final-repaired-in-budget**：第一条非法最终回复被暂扣，模型只收到一条 `output repair` 通知；第二次合法最终答复正常提交，首个草稿未进入 stdout 或会话日志。
   5. **invalid-final-budget-exhausted-fail-open**：前两次非法最终回复各触发一次修复；预算耗尽后第三次真实回复**原样提交**，进程退出码 0、回合 `completed`、无抛错；前两次隐藏草稿未投影。
   6. **invalid-final-zero-budget-fail-open**：`maxOutputRetries: 0` 时非法最终回复一次原样提交，退出码 0、无通知、无重试。
+- **0.8.0 逐步提醒的真实链路**：同一隔离环境另跑两条新增场景，全部退出码 0、回合 `completed`。三步均合法时，四次主模型请求分别带上累计 1、2、3、4 条 `narration reminder`，三步合法旁白与最终答复正常显示；三步中一步缺少旁白时，四个主步骤同样逐次收到提醒，缺失步骤静默省略旁白、不合成占位、不重试，工具仍只执行一次，其余旁白与最终答复正常。提醒只是上下文，不保证模型一定服从。
 
 ## 历史与许可
 

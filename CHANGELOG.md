@@ -28,9 +28,11 @@
 - **Verification.** Zero-dependency suite: 125 passing tests, including seven new
   step-reminder tests for append-only handling, fresh per-step messages,
   deduplication, pass-through conditions, error containment and logger failure.
-  The real DSH headless integration run verifies the reminder reaches each main
-  model step and improves valid narration output while tool execution and final
-  fail-open behavior remain unchanged.
+  The real DSH headless integration run verifies that the reminder reaches each
+  main model step: steps supplying valid narration display it, while a missing
+  narration is silently omitted without retrying or blocking the tool. Final
+  fail-open behavior remains unchanged; the reminder is advisory and does not
+  guarantee model compliance.
 
 ## 0.7.1 — omit missing narration without a placeholder
 
