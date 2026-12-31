@@ -276,7 +276,7 @@ function makeFlowDocument() {
 
 test('manifest exposes the Web client bundle without changing the host entry', () => {
   assert.equal(manifest.name, 'dsh-voiceover')
-  assert.equal(manifest.version, '0.8.0')
+  assert.equal(manifest.version, '1.0.0')
   assert.equal(manifest.exports['.'], './lib/index.js')
   assert.equal(manifest.exports['./client'], './lib/client.js')
   assert.equal(manifest.main, 'lib/index.js')
@@ -309,7 +309,7 @@ test('apply mounts one owned style tag through ctx.effect', () => {
   const style = styles.get('dsh-voiceover-process-style')
   assert.equal(style.tagName, 'STYLE')
   assert.equal(style.attributes['data-dsh-voiceover'], 'process-narration')
-  assert.match(style.textContent, /dsh-voiceover 0\.8\.0/)
+  assert.match(style.textContent, /dsh-voiceover 1\.0\.0/)
   disposers[0]()
   assert.equal(styles.size, 0)
 })

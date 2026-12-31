@@ -1,7 +1,7 @@
 {
   "name": "dsh-voiceover",
-  "version": "0.8.0",
-  "description": "Non-blocking strict display layer for DeepSeek Harness agents with per-step narration guidance: clear prompts and ordinary context reminders encourage valid envelopes, missing narration is omitted without a placeholder, tool calls always continue, and exhausted final-reply repairs fail open.",
+  "version": "1.0.0",
+  "description": "Mandatory concise progress narration, explicit model confirmation before tool-less text is committed as final body (including bare confirmation of the previous held candidate), safe non-error fallback notice after retry exhaustion, compact process-row presentation, an irreversible-action gate, and mid-run interruption for DeepSeek Harness agents.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "author": "luckyzhou666 (https://github.com/luckyzhou666)",

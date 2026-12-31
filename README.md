@@ -1,113 +1,208 @@
-# dsh-voiceover · 非阻塞 strict 展示层 0.8.0
+# dsh-voiceover · 1.0.0（基于 0.4.5 的显式正文确认版）
 
-> 严格只约束“显示什么”，不决定“任务能否继续”。0.8.0 加强总提示词，并在每个主模型步骤前追加一条普通上下文提醒，鼓励每一步在调用工具前写出合法旁白信封；它只是建议，不是门禁或重试条件。带工具的步骤只把合法信封正文展示为短旁白：格式不对就隐藏该步原文并直接省略该步旁白，不显示占位提示，工具照常执行；最终答复在有限修复耗尽后原样放行并给出格式警告，不抛错、不替换固定降级文案。
+> 以 `dsh-voiceover 0.4.5`（提交 `93f6163`）为基础，保留强制的工具前旁白门禁，并增加
+> **模型显式确认最终正文**的协议：无工具回复只有在模型写出完整正文并调用
+> `confirm_final_body`（同回复附带，或下一步裸确认上一条完整候选）时，才会被提交为
+> 最终回答。未确认的旁白不再靠关键词猜测，而是在提交前暂扣并要求重写或继续调用
+> 真实工具；重试预算真正耗尽时使用固定安全说明正常收尾，不再抛错导致轮次报红。
 
-[![CI](https://github.com/luckyzhou666/dsh-voiceover/actions/workflows/ci.yml/badge.svg)](https://github.com/luckyzhou666/dsh-voiceover/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/dsh-voiceover.svg)](https://www.npmjs.com/package/dsh-voiceover)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-`dsh-voiceover` 是社区衍生版 `dsh-narrator 0.3.0` 的延续，原名 `dsh-narrator`；从这里开始使用独立包名、仓库和发布线。`/narrator` 命令与旧配置键继续保留。
+面向 DeepSeek Harness（DSH）`0.3.0-rc.2` 及以上；已在真实 DSH `0.4.0-rc.1`
+headless 链路验证。运行时零第三方依赖、无需编译、不修改 DSH 安装文件。
 
-面向 DSH `0.3.0-rc.2` 及以上。运行时零依赖、无需构建；不修改 DSH 安装文件。
+## 解决什么问题
 
-## 0.8.0 的默认行为
+0.4.3 起通过 `agent/turn-stopping` 续行和 0.4.4/0.4.5 的中英文启发式识别来处理
+“模型只发了一句过程旁白、没有工具调用，DSH 把它当成最终正文保存”的问题。
+启发式会漏判，0.4.6 之后的逐条信封/全面重写又让模型不愿意写旁白。
 
-- **加强旁白提示与逐步提醒。** 总提示词明确要求：每个调用工具的步骤都在同一条回复的工具调用之前写出恰好一个 `narration` 信封，写清这一步要做什么；工具结果之后继续下一步时重新写一句具体的旁白，不重复泛泛的句子，也不等到最终答复才描述过程。启用旁白时，插件还通过 `agent/pre-step` 在每个主模型步骤前追加一条普通的 `narrator` 上下文提醒。提醒只存在于对话上下文（不是真实用户输入），不拦截、不改写、不伪造旁白、不调用辅助模型，也不影响工具与结束状态；关闭旁白时不追加，子代理不追加。模型忽略提醒时仍按下面的展示层规则处理。
-- **默认使用 `strict`，但它是非阻塞展示层。** 模型仍可使用唯一的外层信封描述可见输出；信封只决定插件怎样展示正文，不决定工具是否执行、是否重试，也不决定任务能否结束。
-- **工具调用始终放行。** 带工具步骤从不因正文格式重试整段模型回复，因此不会重复执行工具。合法的 `<dsh-voiceover kind="narration">…</dsh-voiceover>` 剥掉标签后显示内部短句；缺失、畸形、超长、带格式或被判为可疑内容的旁白会隐藏该步主模型可见正文，并直接省略该步旁白，不生成任何占位提示。原生 `reasoning`、工具调用、参数、结果、用量与结束信号原样保留。
-- **候选最终回复只做有限修复，耗尽即原样 fail-open。** 没有工具调用的合法 `final` 信封只显示内部完整答复。格式不合格的候选最终回复只暂扣当前次尝试，向模型追加格式修复通知；到达 `maxOutputRetries`（默认 2）后记录一次警告，在同一请求信号上原样回放真实回复并正常完成。不会抛错、取消、改写内容或替换固定降级文案。设为 `0` 时关闭自动重写，直接原样放行并正常完成。
-- **透明兜底。** 显示投影、守卫或交接内部出错时只写诊断告警并放行已有输出，绝不把呈现问题升级为请求、回合或任务失败。
-- **提醒本身 fail-open。** 逐步提醒的监听在 `await next()` 之后才追加消息；下游 `reject`、取消、异常原样传递，提醒构造或日志自身出错只记录诊断并返回原决策，不阻断步骤。
-- **不要求辅助模型。** 默认不调用任何辅助模型，不增加模型费用或延迟；显式 `advisory` 与旧 `auxiliary` 仅保留为 opt-in。
-- **隐私与安全边界明确。** 插件不新增外部传输，不在日志或磁盘另存原始草稿；投影只校验可见文本，不拦截 DSH 原生隐藏 `reasoning`，也不把格式合同当作事实或安全过滤器。
+本版本回到 0.4.5 的简洁旁白规则，并增加一层可判定的协议：
 
-## 安装与启用
+1. **真实工具步骤仍按 0.4.5 强制旁白。** 根代理直接调用工具前，必须在同一回复里
+   先写可见正文；缺失时由 `tools/pre-execute` 以 `NARRATOR-NO-NARRATION` 暂缓该批
+   工具，提示模型补旁白后立即重试，默认每回合最多拦截 2 次。
+2. **最终正文必须由模型显式确认。** 模型完成任务时，在同一条回复里写完整最终正文，
+   并额外调用内部工具 `confirm_final_body`（无参数）。插件在 `llm/stream` 中剥离该
+   确认调用，把剩余可见正文作为唯一的最终 `assistant/message` 提交；确认调用本身
+   不执行、不显示，也不产生过程行。若最终正文已被暂扣，模型也可以在下一步
+   **单独调用** `confirm_final_body`（不带可见正文）来确认紧邻的上一条完整候选，
+   插件会用保存的候选正文完成提交。
+3. **未确认的无工具回复不会成为正文。** 没有真实工具调用、也没有合法确认的回复，
+   在 `agent/request-finish` 提交前被暂扣；插件追加一条固定 `voiceover output repair`
+   通知，要求模型：
+   - 如果这确实是完整最终回答：重新写出完整正文并在同一回复附带一次
+     `confirm_final_body` 调用，或者下一步单独调用 `confirm_final_body` 确认上一条
+     完整候选正文；
+   - 如果这只是旁白：不要单独重发，改为把旁白与真正要调用的工具放在同一回复。
+4. **预算耗尽时安全收尾，不报红。** `maxOutputRetries`（默认 2，范围 0..10）用完后，
+   未确认文本和泄漏草稿仍被暂扣、不会作为正文保存；插件改为在下一个模型流上
+   **不发提供方请求**地播发一条固定安全说明，轮次正常 `completed`，不再因保护逻辑
+   抛错导致界面报红。`maxOutputRetries: 0` 表示零自动重写，首次未确认/泄漏尝试就
+   直接进入该安全收尾。空回复在预算耗尽后仍交给 0.4.5 原有的
+   `agent/turn-stopping` 有限续行守卫。
+5. **混用确认与真实工具不算确认。** 如果同一回复里除了 `confirm_final_body` 还有
+   真实工具调用，插件只剥离确认调用，忽略该确认，真实工具照常执行，后续仍需为真正
+   的最终正文作一次独立确认。
 
-```sh
-npm install dsh-voiceover
+确认是**模型行为**而非语言启发式：模型必须主动发出确认工具调用。提示词和工具描述
+都明确禁止在旁白、计划、致谢或仍有动作时调用 `confirm_final_body`。
 
-# 或在 DSH profile 依赖中使用本地 checkout
-# "dsh-narrator": "link:D:/dsh-work/dsh-narrator"
+## 模型看到的输出约定
+
+带真实工具调用的步骤（与 0.4.5 相同）：
+
+```text
+我先读取相关文件并检查配置。
+
+（同一回复中发出真实的 tool call，例如 read / get_goal / pwsh）
 ```
 
-在 DSH profile 的 `dsh.profile.bundles` 加入 `dsh-narrator`，重启 DSH。默认无需任何配置：
+任务真正完成、不再调用真实工具时：
+
+```text
+（完整的最终回答，可包含 Markdown 与代码）
+
+（同一回复中附带一次 tool call：confirm_final_body，参数为 {}）
+```
+
+如果上一条完整正文已被暂扣且尚未确认，也可以用下一步的单独确认：
+
+```text
+（仅 tool call：confirm_final_body，参数为 {}，无可正文）
+```
+
+插件移除确认工具调用后，用户看到的仍是普通最终回答；该步骤不会显示为旁白过程行。
+
+## `/narrator` 命令
+
+```text
+/narrator status                         # 当前设置、门禁与正文确认状态
+/narrator on | off                       # 同时切换旁白 / 先问 / 插话即停
+/narrator narration on|off               # 只切旁白（提示词 + 工具前门禁 + 正文确认）
+/narrator gate on|off                    # 只切不可逆确认
+/narrator interrupt on|off               # 只切插话即停
+/narrator children report|soft|off
+/narrator reset                          # 清除命令覆盖，回到配置默认值
+```
+
+命令覆盖保存在 `$DSH_HOME/narrator/state.json`，只保存显式切换过的键。
+
+## 配置
 
 ```yaml
 - id: narrator
   name: dsh-voiceover
   config:
-    narration: true        # 旁白展示总开关，默认 true；false 时清空提示并直接透传主模型流
-    # maxOutputRetries: 2  # 无工具候选最终回复的最多格式重写次数；0 = 不重写，直接原样 fail-open
-    # mode: strict         # 默认值：非阻塞展示层
-    # mode: advisory       # 仅普通可选建议，无流中间件，不校验任何格式
-    # mode: auxiliary      # 显式选择旧版辅助模型写旁白
+    narration: true              # 提示词 + 工具前旁白门禁 + 显式正文确认
+    maxNarrationDenials: 2       # 工具前连续静默最多拦截 2 次；0..10，0 = 仅提示词
+    maxNarrationContinuations: 2 # 空/未完成纯旁白的回合级续行上限；0..10
+    maxOutputRetries: 2          # 未确认文本、空回复、泄漏草稿的提交前重写次数；0..10
+    gate: true                   # 不可逆动作先问用户才放行
+    interrupt: false             # 可选：执行中用户插话则取消并改向
+    children: report             # 子代理不可逆动作：report | soft | off
+    quietTools: []               # 显式豁免旁白与不可逆门禁的工具名通配
 ```
 
-### 模型看到的输出约定
+### 本地桌面 profile 启用
 
-默认 `strict` 提示要求主模型在可见回复外使用恰好一个完整信封：
+本机 `desktop` profile 通过 `dsh-narrator` 依赖指向 `D:\dsh-work\dsh-narrator`。
+安装/启用后运行 `/narrator status`，应看到 `输出校验` 一行包含
+`confirm_final_body` 与“固定安全说明正常收尾（不报错）”。
 
-```text
-带工具调用的步骤：
-<dsh-voiceover kind="narration">我先读取当前目标，再继续处理。</dsh-voiceover>
+**工具白名单注意：** 若 profile 配置了 `@deepseek-ai/dsh-tool-registry-native`
+的 `config.allow` 白名单（本机 desktop profile 就有），必须将新工具
+`confirm_final_body` 也加入该 `allow` 列表；否则插件会显示为 active、提示词和
+门禁也会生效，但模型看不到也不能调用确认工具。只追加这一个工具名即可，随后
+配置热重载会把 `tool-addition` 记录到会话，或重启桌面应用使新请求生效。
 
-无工具且真正完成的最终答复：
-<dsh-voiceover kind="final">完整最终答复，可包含 Markdown 或代码。</dsh-voiceover>
-```
+## 实现时序
 
-`narration` 正文只允许一行简短纯文本，最多 300 字符，不用 Markdown、列表、标题、引用、表格或代码围栏；`final` 正文可正常使用 Markdown 和代码。内部推演、自纠正、草稿或对协议/工具的心理模拟只留在 DSH 原生隐藏 `reasoning`，不写进信封或可见正文。工作区 `AGENTS.md` 也已同步这套约定。
-
-### `/narrator` 命令
-
-- `/narrator status`：显示当前模式、旁白开关、重试预算、非阻塞展示与 fail-open 行为。
-- `/narrator narration off`：关闭展示层，提示词清空且主模型流直接透传；`on` 恢复。模式本身不变。
-- `/narrator off` / `on`：兼容旧设置；`strict` 下同时切换旁白/历史门禁/插话字段，默认非阻塞展示只使用旁白开关。
-- `/narrator reset`：清除 `/narrator` 持久化覆盖，恢复 profile 配置。
-
-持久化覆盖不能更改模式；是否启用默认非阻塞 `strict`、显式 `advisory` 或显式 `auxiliary` 由 profile 配置决定。
-
-## 处理细节
-
-0. 默认 `strict` 且开启旁白时，`agent/pre-step` 监听器先让下游完成上下文组装，再向 `enter` 决策的 `messages` 末尾追加一条普通 `user` 角色消息（`source: { kind: 'narrator', form: 'notice', summary: 'narration reminder' }`）。DSH 把它作为该步的上下文提交给模型，不显示为真实用户请求。每个新步骤各追加一条，已含同 summary 提醒时不重复；关闭旁白、信号已取消、子代理或非 `enter` 决策直接透传。
-1. `llm/stream` 只拦截主 agent loop 的普通请求（`purpose === undefined`、非空 `sessionId`、对象 `signal` 且带自有 `toolHistory`）。标题、压缩、翻译、旧辅助旁白等带 `purpose` 的请求直接透传。
-2. 启用时插件先缓冲该步的完整模型流，再按最先出现的块索引重建主模型可见文本；`reasoning` 从不计入可见文本。`block-end` 的文本块是权威值，输出投影时所有原可见 `text` 块会被移除并按结果重建。
-3. **带工具调用：** 只接受合法 `narration` 信封；合法则把清理后的内部短句作为合成文本块放在第一个工具调用相关 chunk 之前；否则删除该步全部可见文本，直接省略旁白，不合成提示文本。原生 `reasoning`、`tool-call`、`usage`、`finish` 原样透传，重放元数据同步为不含该文本的结构。该分支不记录待修复违规，不触发任何整段重试，因此工具只执行一次。
-4. **无工具且合法 `final`：** 清理后仅显示内部正文。DeepSeek v1 `replayState` 的块类型/数量必须同步对齐；无法安全映射时丢弃该次尝试的私有重放元数据，不留下错位状态。其他提供方的未知元数据同样保守省略。
-5. **无工具且格式不合格：** 本次尝试的可见文本为空，原缓冲 chunk 只暂存在进程内存的 `WeakMap` 中，供守卫有限修复或耗尽后回放。首次违规追加说明信封规则的 `voiceover output repair` 通知并重试同一步；修复成功只提交干净正文。
-6. **耗尽或零预算：** 守卫记录一次格式警告并取得原回复，要求 DSH 在同一请求信号上原生重放一次；`llm/stream` 在调用上游模型前直接吐出保存的原始 chunk，不再请求提供方。DSH 正常提交真实回复并将回合标为 `completed`；没有抛错，没有固定 fallback 文案替代任务结果。
-7. **透明兜底：** `sanitizeBufferedChunks`、守卫检查或释放原回复任一环节异常时，只记录 `logger.warn` 并放行原流/已净化结果。内部错误不阻断工具、不改变结束状态。
-
-## 其他模式
-
-### `mode: advisory`
-
-不注册任何流中间件或拦截钩子，只提供普通可选文案建议与 `/narrator`。模型用普通正文写进度；是否写、怎么写都不检查，也无格式标签要求。
-
-### `mode: auxiliary`
-
-显式选择时保留旧版辅助模型写旁白路径：默认跟随 DSH 界面配置的辅助模型，缓冲带工具步骤并替换为辅助短旁白；最终答复原样通过。它不是默认值，也不再是本次推荐路径。
+1. 插件在 `lib/index.js` 注册 `confirm_final_body` 原始工具定义（零依赖，不导入
+   `@deepseek-ai/*`）、`llm/stream` 确认投影、`agent/assistant-stream` 观察与
+   `agent/request-finish` 提交前守卫。
+2. `llm/stream` 仅处理主模型请求（`purpose === undefined`、有 `sessionId` 与
+    `toolHistory`、对象 `signal`），辅助模型请求直接透传。它缓冲整段流，按块索引
+   重建可见文本与工具调用；当且仅当唯一/全部工具调用都是 `confirm_final_body`、
+   结束原因为正常 `tool-calls`/`stop`，且正文非空或存在上一条完整候选时，记录
+   本次 `signal` 已确认，删除确认调用相关的块，将 `finish.reason` 从 `tool-calls`
+   归一为 `stop`。裸确认时会用合成文本块提交保存的候选正文。
+3. 改写 DeepSeek v1 `replayState.blocks` 以匹配剩余块；无法对齐或未知提供方
+   元数据保守丢弃，避免留下错位重放状态。无确认调用的流原样透传。
+4. `agent/assistant-stream` 继续重建净化后的可见文本与 `hasToolCalls`；带真实
+   工具的步骤不触发任何正文确认重写，只检查泄漏草稿。
+5. `agent/request-finish` 对无工具尝试检查：泄漏草稿/未确认文本 → 预算内修复并
+   记住上一条候选，预算耗尽后武装安全说明并返回一次内部 retry；空回复 → 修复或
+   交给续行；已确认且非泄漏的无工具回复直接通过。安全说明由 `llm/stream` 直接
+   合成并标记为已确认，DSH 正常提交并结束轮次。
+6. 0.4.5 的 `tools/pre-execute` 旁白门禁、不可逆动作门禁、插话即停和
+   `agent/turn-stopping` 纯旁白续行守卫完整保留。`confirm_final_body` 被列入
+   内置豁免，即使极端情况下确认调用未被投影剥离，也不会被旁白门禁误拦。
+7. Web 客户端样式与 0.4.5 相同：只装饰 DSH 原生 `data-turn-process-member="true"`
+   的中间回复为紧凑旁白行；最终回答不带该标记，不受影响。
 
 ## 行为边界
 
-- 这是**展示层**，不是内容安全、事实正确性或推理保密保证。合法信封里的普通错误结论仍会原样显示；原生隐藏 `reasoning` 不被拦截或改写。
-- 带工具步骤若旁白格式错误，主模型该步过程原文不会展示，该步也不显示旁白或占位提示；这是为了不让草稿混入可见旁白，不影响工具继续执行。
-- 候选最终回复耗尽修复后原样 fail-open，所以真实回复可能仍含畸形信封标签、普通草稿或多余说明，并带诊断格式警告。任务会正常完成，但格式约定并没有被强制执行到底；这是用户选定的取舍。
-- 修复阶段会整步缓冲，不是逐 token 展示；工具调用步骤本身不会因格式被重试或延迟执行逻辑。
-- 为了在耗尽时原样回放且不重复调用提供方，最终候选原始 chunks 会在内存短暂保留；不写额外日志或磁盘。失败的修复尝试可能按 DSH 原生方式作为隐藏 `assistant/attempt` 持久化，但不会投影为可见助手正文。
-- 客户端只依据稳定 DOM 属性给过程成员加紧凑旁白样式；不修改 DSH 安装目录。
+- **确认是模型的明确选择。** 如果模型错误地在一段旁白后调用
+  `confirm_final_body`，协议会按模型确认处理；提示词和工具描述明确禁止这种用法。
+  本机制解决的是“启发式漏判导致旁白被当正文提交”，不是判断模型是否撒谎。
+- **未确认文本会被暂扣，耗尽时给出安全说明。** 若模型持续不确认且重试预算耗尽，
+  本轮不会提交未确认原文，也不会以红色运行错误结束；用户看到固定安全说明，提示
+  回复“继续”或重新提交任务。已执行的操作和工具结果不受影响。
+- **空回复与 0.4.5 兼容。** 空回复重试预算耗尽后仍允许进入原有续行守卫；续行预算
+  耗尽后按 DSH 原生行为结束。
+- **不修改已提交正文语义。** 确认后的最终正文按模型原文显示；插件只剥离确认工具
+  调用和必要的重放元数据，不改写正文内容，不做事实或安全审查。
+- **只约束根代理直接工具。** 子代理、程序化嵌套调用与 `ask_user_question` 维持
+  0.4.5 的豁免路径；`quietTools` 可豁免旁白/门禁，但不会豁免最终正文确认。
+- **需要工具注册表。** 插件 `inject` 包含 `tools` 服务；没有工具注册表的 profile
+  不会加载它。原生/PTC 根注册表均可看到 `confirm_final_body` 的 schema。
 
 ## 验证
 
-- `npm test`：零依赖 `node:test` 套件，共 **125 项通过**。覆盖逐步提醒的去重、每步独立、关闭旁白/子代理/取消/下游拒绝透传、下游异常不吞与提醒自身 fail-open，加强后的提示词措辞，以及原有严格信封校验、工具调用声明永不被回退重试、非法最终回复有限修复与耗尽原样回放、零预算 fail-open、内部异常透明放行、`replayState` 对齐、显式 advisory/auxiliary 兼容路径、`/narrator` 文案及历史回归。
-- 使用 DSH `0.4.0-rc.1` 官方 headless CLI + 本地 Anthropic SSE mock，在隔离 profile 中跑六条真实循环，全部通过（报告见本次交付摘要；退出码均 0、回合均为 `completed`）：
-  1. **valid-final**：合法最终信封只显示内部正文；主请求 1 次，无修复通知。
-  2. **valid-narration-with-tool**：合法旁白正文显示为纯文本，随后真实 `get_goal` 工具调用/结果执行；最终答复原样显示。
-  3. **invalid-narration-with-tool-still-runs**：主模型未写合法旁白时，原文被隐藏且不显示旁白或占位提示；主请求仍只有 2 次（工具步骤 + 最终答复），真实 `get_goal` 只调用 1 次，逗号/草稿哨兵未出现在 stdout 或会话日志，最终答复正常。
-  4. **invalid-final-repaired-in-budget**：第一条非法最终回复被暂扣，模型只收到一条 `output repair` 通知；第二次合法最终答复正常提交，首个草稿未进入 stdout 或会话日志。
-  5. **invalid-final-budget-exhausted-fail-open**：前两次非法最终回复各触发一次修复；预算耗尽后第三次真实回复**原样提交**，进程退出码 0、回合 `completed`、无抛错；前两次隐藏草稿未投影。
-  6. **invalid-final-zero-budget-fail-open**：`maxOutputRetries: 0` 时非法最终回复一次原样提交，退出码 0、无通知、无重试。
-- **0.8.0 逐步提醒的真实链路**：同一隔离环境另跑两条新增场景，全部退出码 0、回合 `completed`。三步均合法时，四次主模型请求分别带上累计 1、2、3、4 条 `narration reminder`，三步合法旁白与最终答复正常显示；三步中一步缺少旁白时，四个主步骤同样逐次收到提醒，缺失步骤静默省略旁白、不合成占位、不重试，工具仍只执行一次，其余旁白与最终答复正常。提醒只是上下文，不保证模型一定服从。
+- `npm test`：零依赖 `node:test` 套件 **85 项全部通过**（0.4.5 基线 65 项 + 新增
+  20 项确认协议/投影/守卫/插件接线测试）。覆盖：确认工具 schema、最终正文 + 确认
+  被接受并剥离、裸确认上一条候选、确认与真实工具混用被忽略、无正文/截断/错误结束
+  不接受确认、普通工具步骤与未确认最终原样透传、`replayState` 对齐与保守丢弃、
+  按请求清理确认状态、辅助/关闭旁白透传、投影异常 fail-open、插件端到端确认、
+  未确认重写与通知、预算耗尽安全说明（不发提供方请求、无异常）、空回复续行放行。
+- **真实 DSH `0.4.0-rc.1` headless + 本地 OpenAI-compatible 模拟模型**：5 个隔离
+  场景全部通过。
+  1. `confirmed-final`：1 次主请求，确认调用被剥离，最终正文一次提交，无工具事件。
+  2. `unconfirmed-then-confirmed`：先发纯旁白被暂扣为隐藏尝试，收到
+     `voiceover output repair` 通知，第二次以确认后的最终正文完成；旁白未出现在
+     最终正文/事件流。
+  3. `bare-confirm-previous-candidate`：先给出完整候选正文被暂扣，下一步单独调用
+     `confirm_final_body`（无正文），2 次请求后提交上一条候选正文，无安全说明。
+  4. `exhausted-safe-fallback`：连续 3 次未确认旁白，2 条修复通知后第 3 次武装安全
+     说明并由下一流直接播发；退出码 0、回合 `completed`、仅 3 次提供方请求、仅提交
+     固定安全说明，原文只存在于隐藏 `assistant/attempt`。
+  5. `real-tool-step`：旁白 + 真实 `get_goal` 工具 + 最终确认正文，2 次请求，
+     `get_goal` 只执行一次。
+- 上述结果证明协议、投影、重试和 DSH 集成时序；外部真实模型的服从性与措辞质量
+  需在启用后的真实会话中观察。
+
+## 回滚
+
+- 当前源码仓库的历史 `master`/`dd6950e` 保存 0.8.0；备份安装包位于
+  `D:\dsh-work\_backup\dsh-voiceover-0.8.0.tgz`，上一版确认包位于
+  `D:\dsh-work\_backup\dsh-voiceover-0.4.5-confirm.1.tgz`，桌面 profile 备份位于
+  `D:\dsh-work\_backup\desktop-profile-package-before-voiceover-confirm-20261231.json`
+  与 `desktop-cordis.patch-before-voiceover-confirm-20261231.yml`。
+- 回滚到旧版源码：`git -C D:\dsh-work\dsh-narrator switch master`（恢复 0.8.0
+  工作树）；随后在插件管理页停用/启用或重启桌面应用。
+- 回滚桌面 profile 的工具白名单：从 `tool-registry-native.config.allow` 中删除
+  `confirm_final_body` 一行（本机修改前副本位于
+  `D:\dsh-work\_backup\desktop-cordis.patch-before-allow-confirm-tool-20261231.yml`，
+  启用插件前的原始副本位于
+  `D:\dsh-work\_backup\desktop-cordis.patch-before-voiceover-confirm-20261231.yml`）。
+- 回滚到旧安装包：在 `desktop` profile 中安装备份的 0.8.0 tgz 并在插件页启用；
+  或保持新版本停用，恢复为原 0.4.5/0.8.0 行为。`/narrator narration off`
+  可只关闭旁白/确认/门禁并直接透传，不改 profile 依赖。
 
 ## 历史与许可
 
-项目源自 `Chasterccj/dsh-narrator 0.1.0`。上游 MIT 许可与版权原文见 [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT)；衍生版维护者原创部分自 0.4.2 起采用 [MITNC-1.0](LICENSE)。来源、署名与分层许可见 [NOTICE.md](NOTICE.md)。修改记录见 [CHANGELOG.md](CHANGELOG.md)。
+项目源自 `Chasterccj/dsh-narrator 0.1.0` 及其衍生版 `luckyzhou666/dsh-voiceover`。
+本版本以 `dsh-voiceover 0.4.5` 为基线，保留原上游 MIT 许可（见
+[LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT)）与衍生版 MITNC-1.0 许可（见
+[LICENSE](LICENSE)）；来源与分层署名见 [NOTICE.md](NOTICE.md)。

@@ -1,260 +1,105 @@
 # Changelog
 
-## 0.8.0 — stronger narration guidance and per-step reminders
+## 1.0.0 — first stable release
 
-- **Stronger default strict prompt.** The default non-blocking strict instructions
-  now explicitly require a fresh, concrete `narration` envelope before every
-  tool-calling step, including read-only lookups and continuations after tool
-  results, rather than only describing the envelope shape. The example uses a
-  brief ordinary progress sentence without adding a new tag or protocol.
-- **Ordinary context reminder before each main-model step.** When strict display
-  and narration are enabled, the plugin now listens to `agent/pre-step`. After
-  downstream assembly it appends one frozen user-role
-  `narrator/notice/narration reminder` context message asking for the same
-  per-step envelope. It never outputs the narration itself, never calls a tool or
-  model, never edits tools/results or task state, and never duplicates an already
-  present reminder. Narration off, child agents, aborted signals and non-`enter`
-  downstream decisions pass through unchanged.
-- **Fail-open reminder hook.** Downstream errors and `reject` decisions are not
-  swallowed or rewritten. A reminder-construction or logging failure is contained
-  with one diagnostic and the original downstream decision is returned, so the
-  reminder cannot turn presentation guidance into a run error.
-- **Bounds unchanged.** Tool calls still never retry or block because of prose;
-  missing or malformed narration is silently omitted with no placeholder; final
-  replies get bounded repair and then fail open to the original reply. Explicit
-  `advisory` and `auxiliary` modes are unchanged. Version metadata, prompt/status
-  wording, README, architecture notes and workspace guidance are synchronized at
-  0.8.0.
-- **Verification.** Zero-dependency suite: 125 passing tests, including seven new
-  step-reminder tests for append-only handling, fresh per-step messages,
-  deduplication, pass-through conditions, error containment and logger failure.
-  The real DSH headless integration run verifies that the reminder reaches each
-  main model step: steps supplying valid narration display it, while a missing
-  narration is silently omitted without retrying or blocking the tool. Final
-  fail-open behavior remains unchanged; the reminder is advisory and does not
-  guarantee model compliance.
+- **Version promotion.** Promotes the 0.4.5-confirm.2 line to the first stable
+  `1.0.0` release: based on `dsh-voiceover 0.4.5` (commit `93f6163`), with
+  explicit model confirmation before tool-less text is committed as final
+  body, bare follow-up confirmation of the previous complete candidate, and a
+  fixed safe fallback notice (normal `completed` turn, no red error) after the
+  unconfirmed-retry budget is exhausted.
+- **Unchanged guarantees.** Real tool steps keep 0.4.5's mandatory visible
+  narration gate, irreversible-action gate, interruption handling, bounded
+  continuation recovery, and compact Web process-row presentation. Unconfirmed
+  or leaked text is never committed as the final answer.
+- **Verification.** 85 zero-dependency `node:test` tests pass; five isolated
+  real DSH `0.4.0-rc.1` headless scenarios with a local OpenAI-compatible mock
+  pass, including budget exhaustion ending with exit 0, `completed`, only the
+  fixed safe notice committed, and no provider request for the fallback turn.
+- **Desktop wiring.** The running desktop profile was reloaded from
+  `dsh-narrator`; its `tool-registry-native.allow` includes
+  `confirm_final_body`, and live requests expose the confirmation tool.
 
-## 0.7.1 — omit missing narration without a placeholder
+## 0.4.5-confirm.2 — bare-confirm recovery and non-error safe fallback
 
-- **No synthesized progress placeholder.** In default non-blocking `strict`
-  mode, a tool-calling step with missing, malformed, formatted, overlong or
-  otherwise invalid narration now simply has no visible narration text. The
-  original main-model text is still withheld from display; tool calls, native
-  reasoning, usage, finish metadata and final-reply fail-open behavior stay
-  unchanged. Valid narration envelopes still display their inner sentence.
-- **No text block or replay metadata is fabricated for omitted narration.**
-  The projection removes the main model's visible text blocks and inserts a
-  synthetic narration block only when one is valid. DeepSeek replay metadata is
-  aligned to the remaining blocks, and an explicit tool-call-only reply keeps
-  its tool-call metadata without an added text entry.
-- **Generated guidance and documentation updated.** Prompt, `/narrator status`,
-  README, architecture notes and workspace guidance say that missing narration
-  is omitted silently with no placeholder; the display-only and fail-open final
-  guarantees remain. Version metadata is synchronized at 0.7.1.
-- **Verification.** The zero-dependency suite has 117 passing tests, including
-  no-text and no-placeholder assertions for invalid or missing narration,
-  metadata alignment for tool-call-only replies, and preserved tool/final
-  behavior. See README and docs/architecture.md for contracts and boundaries.
+- **Fix the red-turn failure on exhausted unconfirmed text.** A real desktop
+  session (the 3D lunar rover task) produced two unconfirmed finals, a third
+  reply that called `confirm_final_body` with no visible text (which the
+  projection stripped, leaving an empty reply), then another unconfirmed final.
+  The guard exhausted its retries and threw, ending the turn with
+  `dsh-voiceover: final reply rejected after 2 attempts; unconfirmed text was
+  not committed as body text` and a red error state.
+- **Bare confirmation of the previous complete candidate.** While a final
+  candidate is held for missing confirmation, the guard remembers its text in
+  memory keyed by the request signal. If the next reply contains only
+  `confirm_final_body` (no visible text) with no real tool calls, the
+  projection consumes that explicit confirmation, substitutes the remembered
+  candidate body as a synthetic text block, drops replay metadata that can no
+  longer align, and commits the candidate as the final answer. New substantive
+  text or a real tool step discards the stale candidate.
+- **Safe fallback instead of throwing when the budget is truly exhausted.**
+  After `maxOutputRetries` (including zero), leaked drafts and unconfirmed
+  finals remain withheld as hidden attempts, but the guard now arms a safe
+  fallback and returns a native retry. The next `llm/stream` on that signal
+  emits the fixed `SAFE_FALLBACK_NOTICE` without calling the provider and marks
+  it as confirmed, so DSH completes the turn normally with `completed`. The
+  notice never contains withheld model text, states that actions/tool results
+  are unaffected, and asks the user to reply “继续”/retry or toggle the plugin.
+- **Prompt, notices and status updated.** Retry notices now mention the bare
+  confirmation option. The policy explains that exhaustion ends with a fixed
+  notice instead of an error. `/narrator status` reports “超出预算时暂扣并用
+  固定安全说明正常收尾（不报错）”. Version metadata is `0.4.5-confirm.2`.
+- **Verification.** Zero-dependency `node:test` suite expanded to 85 passing
+  tests (five new tests for bare previous-candidate confirmation, projection
+  consumption, armed fallback notice without provider call, and plugin-level
+  recovery/fallback flows). Five isolated real DSH `0.4.0-rc.1` headless
+  scenarios passed: confirmed final; unconfirmed-then-confirmed; a bare
+  confirmation following a held candidate; exhausted safe fallback (exit 0,
+  `completed`, three provider requests, only the fixed notice committed, no
+  error events, original narration absent from visible output); and a normal
+  tool step with narration.
 
-## 0.7.0 — non-blocking strict display layer with fail-open final replies
+## 0.4.5-confirm.1 — explicit model confirmation before committing final body
 
-- **Default strict becomes a display-only layer.** `mode` now defaults to
-  `strict` and registers only `agent/assistant-stream`, `agent/request-finish`
-  and `llm/stream`. Successful display-envelope text is shown as clean inner
-  prose; formatting never decides whether tools execute or whether a turn may
-  continue. Explicit `advisory` remains suggestion-only and explicit
-  `auxiliary` keeps the previous opt-in auxiliary-model path.
-- **Tools are never gated or retried by prose.** A tool-calling step displays
-  its valid narration body, or hides the main-model text and shows the fixed
-  neutral note `正在调用工具，继续处理中。` when narration is missing or
-  malformed. Reasoning, tool calls and results, usage and finish chunks stay
-  intact. There is no whole-response retry on a tool step, so formatting can
-  neither repeat nor block tool execution. The legacy tool gate, turn-stopping
-  steer and fixed fallback hooks are no longer wired by default.
-- **Bounded repair, then unchanged fail-open.** Only an invalid no-tool final
-  candidate is withheld for the current attempt and its raw chunks are kept in
-  memory. Within `maxOutputRetries` (default 2) the guard asks the model to
-  rewrite inside one final envelope. At exhaustion — including budget 0 — it
-  warns, replays the original reply once on the same request signal without
-  calling the provider again, and lets DSH finish normally with the real text.
-  No error is thrown, no turn is cancelled, and no fixed fallback message
-  replaces the model's reply. The raw replay may still contain format tags or
-  draft-like prose; this is the deliberate limit of fail-open.
-- **Internal errors stay transparent.** Projection, guard or release failures
-  log diagnostics and pass through the upstream or sanitized stream. They are
-  never converted into request, turn or task failures. Native hidden reasoning
-  is neither validated nor modified, and projection keeps no extra logs or
-  files containing raw text; a withheld final's chunks live only transiently
-  in process memory.
-- **Workspace guidance matches the display contract.** `AGENTS.md`, README and
-  architecture describe the envelope as presentation only, keep private
-  drafting in hidden reasoning, and do not ask the model to wait for or imitate
-  any auxiliary narration. `/narrator status`, configuration defaults and
-  client version annotations are synchronized at 0.7.0.
-- **Verification.** Zero-dependency suite: 117 passing tests. Six isolated
-  real DSH 0.4.0-rc.1 headless scenarios with a local SSE mock all completed
-  successfully: valid final passthrough; valid narration with a real tool;
-  invalid narration with the tool still executing; invalid final repaired in
-  budget; exhausted budget replaying the third real reply unchanged with exit
-  0 and hidden earlier drafts; zero-budget immediate fail-open replay with no
-  retry. See README and docs/architecture.md for contracts and boundaries.
-
-## 0.6.0 — auxiliary-model narration for process steps
-
-- **Let an auxiliary model write the progress narration**: `mode` now defaults
-  to `auxiliary`. The plugin registers a built-in `voiceover` task slot
-  (`auxiliary-model-voiceover`, labelled “旁白生成” / “Voiceover narration”,
-  defaulting to the auxiliary model and lowest effort) and buffers ordinary
-  main-model streams. For a tool-calling step, the main model's visible text
-  is replaced by a short plain-text narration generated by that auxiliary
-  route; reasoning, tool calls, usage and finish metadata are preserved and
-  the narration is inserted before the first tool call. Final answers with no
-  tool calls pass through unchanged without calling the auxiliary model.
-- **Task progress is never blocked by narration**: missing auxiliary-model
-  service, unroutable provider, HTTP/stream failure, empty narration, the
-  8000 ms timeout or a 128-token limit only omit that step's narration. Tools
-  and the final answer continue normally; there are no retries, withheld
-  replies, fixed fallback replacements or thrown plugin errors.
-- **Small, explicit input surface**: only the latest real user request's
-  visible text (up to 1600 code points) and the names of up to six tools
-  scheduled for the step are sent to the auxiliary call. Main-model hidden
-  reasoning, discarded process text, tool arguments and tool results are not
-  included. The configured narration provider may differ from the main
-  model's provider; disabling narration prevents these calls.
-- **Standard blocks and replay alignment**: narration is emitted as ordinary
-  `text` stream chunks, so DSH's existing compact process-group styling still
-  applies with no required model tags or envelopes. DeepSeek v1 replay
-  metadata is remapped to keep block types aligned (including reasoning
-  signatures); unknown provider metadata is omitted when the layout changes.
-- **Opt-in compatibility preserved**: `advisory` still contributes only
-  optional prose guidance and no hooks. Legacy forced-envelope, retry,
-  withholding and safe-fallback machinery is loaded only with explicit
-  `mode: strict`. `/narrator status` reports auxiliary routing and degrades
-  clearly; the workspace AGENTS guidance no longer requires protocol tags.
-- **Verification**: zero-dependency suite expanded to 110 passing tests. Six
-  isolated real DSH 0.4.0-rc.1 headless scenarios passed with separate local
-  main/auxiliary SSE routes: narration-plus-tool success with replay
-  metadata, final-only no auxiliary call, auxiliary HTTP failure, 8-second
-  timeout, advisory passthrough, and explicit strict safety check. See
-  README and docs/architecture.md for the full path and boundaries.
-
-## 0.5.0 — advisory by default; strict interception is explicit opt-in
-
-- **Default to reminders and suggestions, not enforcement**: `mode` now
-  defaults to `advisory`. The host contributes only optional ordinary-prose
-  narration advice and `/narrator`; it registers no stream, tool, retry,
-  turn-stopping or completion hooks. Normal answers pass through unchanged;
-  there is no withholding, rewriting, fixed fallback replacement, automatic
-  retry or format-triggered run failure.
-- **No protocol tags in the default prompt**: advisory guidance asks for a
-  brief plain-text sentence only when useful, explicitly allows skipping it,
-  and tells the model to keep private reasoning hidden. It never mentions or
-  requires `<dsh-voiceover>` envelopes.
-- **Opt-in compatibility only**: the previous strict gate, continuation and
-  output-protocol machinery is registered only when configuration explicitly
-  says `mode: strict`. Legacy truthy toggles and persisted `/narrator`
-  overrides cannot enable it. `/narrator status` reports advisory and marks
-  strict-only settings. The 0.4.7 safe fallback stays available only to
-  explicit strict users; it is no longer the default experience.
-- **Docs and workspace guidance simplify**: README, architecture and
-  AGENTS.md recommend ordinary prose without protocol labels. Tests cover
-  default non-interception, advisory/strict prompt separation, status and
-  explicit strict wiring (94 total).
-
-## 0.4.7 — bounded safe fallback instead of a turn-fatal error
-
-- **Keep invalid drafts hidden without crashing the turn**: after the default
-  two repair attempts, and when automatic repair is disabled with
-  `maxOutputRetries: 0`, a strict protocol violation or detected leaked draft
-  is still never committed. Instead of throwing the rejection error that
-  aborted the whole run in 0.4.6, the pre-commit guard now arms a one-shot
-  fallback for the matching request signal and returns one native retry
-  without another model call or corrective notice. The model-stream
-  middleware recognises the armed signal and emits only a fixed, visible
-  safe-fallback text block with a normal `stop` reason. DSH then commits that
-  plain notice and completes the turn normally.
-- **Explicit, honest user-facing degradation**: the notice is
-  `本轮没有生成可安全展示的最终答复。原始草稿已隐藏，以免内部推演混入正文；请重试或继续本任务。`
-  followed by `This turn did not produce a verified final answer. The raw
-  draft was withheld; please retry or continue the task.` It explains that
-  the draft was hidden and asks the user to retry or continue; it does not
-  claim that the task succeeded and never includes rejected model text. The
-  fallback is bounded to once per turn, while ordinary in-budget repairs and
-  successful final answers are unchanged.
-- **Defensive failure boundaries**: arming stores only the signal in a
-  `WeakSet`, not the draft. If the fallback cannot be armed or was already
-  used, the guard warns and hands back the already-sanitized downstream
-  result without throwing or restoring withheld text. Guard validation
-  errors are likewise reported and fail open only to sanitized output. Soft
-  issues such as an empty reply or unfinished narration keep their existing
-  bounded continuation path instead of ending in the strict fallback.
-- **Regression coverage and real-loop evidence**: the zero-dependency suite
-  grew from 84 to 88 tests, adding fallback arming/idempotence and missing
-  interface cases, one-shot replacement of the next main stream without
-  calling the upstream provider, auxiliary calls not consuming the fallback,
-  and reset of per-turn fallback state. Against real DSH `0.4.0-rc.1` in
-  isolated headless homes, six end-to-end scenarios passed: a clean final
-  completes on one main request; an unwrapped or tagged draft is withheld and
-  repaired into a clean final; exhausting three invalid replies exits `0`
-  with only the fixed fallback committed, empty hidden attempts, two repair
-  notices, an unused fourth queued upstream reply, and no draft sentinels in
-  stdout, stderr or the decompressed session; a zero-budget violation exits
-  `0` with one main request and no notice; and a valid narration envelope
-  with a real `get_goal` call still produces clean narration, tool result and
-  final answer. Neither the old rejection error nor a fatal run failure
-  occurs in the exhaustion paths.
-- **Workspace guidance**: the local workspace `AGENTS.md` now states the
-  visible-output envelope rules explicitly for sessions where the
-  `dsh-voiceover policy` is loaded, including narration/final shapes and
-  what to do after repair or continuation notices. These instructions are
-  active only while the plugin is enabled and do not change plugin behavior
-  or bypass the host-side validation.
-
-## 0.4.6 — structural visible-output envelope
-
-- **Enforce an explicit protocol at the model-stream boundary**: the lexical
-  detector added in 0.4.4 and widened in 0.4.5 still had to guess whether free
-  prose was finished, narration, or private planning. A real recurrence also
-  showed the long-running desktop host had never loaded those releases. This
-  version stops relying on a keyword verdict as the only boundary: main
-  agent-loop responses are buffered, validated as one explicit visible-output
-  envelope, and only the extracted body is handed to DSH.
-- **Withhold invalid text before it can reach the live message or history**:
-  the new `llm/stream` middleware wraps main-agent requests only; title and
-  other auxiliary calls pass through unchanged. It reconstructs visible text
-  from provider chunks and keeps native reasoning, tool calls, usage and
-  finish chunks intact. Unwrapped, malformed, nested, empty, wrongly typed or
-  suspicious bodies lose all visible text. A hidden tool call is never
-  accepted as an excuse for polluted visible text. Raw invalid text is not
-  appended to the session; DSH receives at most its sanitized non-text chunks.
-- **Separate action narration from the final answer**: a narration envelope
-  is accepted only with a tool call and must be one plain line of at most 300
-  characters without block formatting. A final envelope is accepted only
-  without tool calls and may contain Markdown or code. The validated wrapper
-  is removed, so users see only the clean narration body or final answer.
-  Private reasoning, self-corrections and drafting instructions are forbidden
-  inside either envelope and belong only in the hidden reasoning channel.
-- **Fail closed with a bounded correction loop**: the pre-commit guard now
-  consumes a reason-only protocol-violation record for the matching request
-  signal and asks DSH for a native retry with a fixed corrective notice. The
-  previous draft is never quoted. `maxOutputRetries` still defaults to `2`
-  per turn. Exhaustion—and any violation with automatic repair disabled
-  (`maxOutputRetries: 0`)—rejects the attempt instead of falling through to a
-  visible narration-only ending. The legacy lexical leak score remains as a
-  second check inside an envelope; the earlier continuation and in-band tool
-  checks remain as additional layers rather than the primary boundary.
-- **Real-loop verification**: the zero-dependency suite grew from 65 to 84
-  tests. Against real DSH `0.4.0-rc.1` in an isolated headless home with a
-  local simulated model, six end-to-end scenarios passed: a clean final
-  completes in one request; unwrapped narration, narration wrongly typed as a
-  final answer, and a body containing private thinking markers are withheld,
-  repaired and completed on the second main request; three invalid replies
-  with the default budget exhaust retries, end in an error and commit zero
-  visible assistant messages; and a valid narration envelope with a real
-  `get_goal` tool call passes through as clean narration, executes the tool,
-  and completes with a clean final. No raw draft, sentinel or envelope tag
-  appeared in projected output; invalid drafts were also absent from the
-  decompressed durable session log.
+- **Return to the 0.4.5 baseline (`93f6163`) and remove the keyword guess
+  for final body submission.** Tool-step narration gating, the irreversible
+  action gate, interruption handling, the compact Web client presentation and
+  bounded narration-only continuation remain from 0.4.5.
+- **Explicit final-body confirmation tool.** The plugin registers the internal
+  `confirm_final_body` tool. A tool-less reply is committed as the final answer
+  only when the model writes the complete visible final text and calls
+  `confirm_final_body` in the SAME reply without any real tool call. The model,
+  not a language heuristic, decides whether its text is final body or
+  narration.
+- **Projection removes the confirmation call.** The new `llm/stream`
+  projection buffers a main-model response, recognizes a sole
+  `confirm_final_body` call, removes its tool-call chunks and commits the
+  visible text as one ordinary final assistant message. The confirmed reply
+  presents no process row and executes no confirmation tool. A confirmation
+  call paired with real tools is stripped and ignored; the real tools still
+  execute normally. DeepSeek v1 `replayState` is realigned when possible and
+  otherwise dropped conservatively.
+- **Unconfirmed text is held before commit.** `agent/request-finish` now
+  requires the confirmation state recorded for the current request signal for
+  every tool-less reply. Missing or invalid confirmation produces a bounded
+  native retry with a fixed `voiceover output repair` notice asking for either
+  the complete final answer plus `confirm_final_body`, or narration paired with
+  real tools. After the `maxOutputRetries` budget (including zero), unconfirmed
+  text and leaked drafts are rejected instead of being committed as body text.
+  Empty replies still fall through to the existing bounded turn-stopping
+  continuation after their retry budget.
+- **Prompt and status synchronized.** The system-prompt policy keeps the
+  mandatory narration-before-real-tools contract and adds the explicit
+  final-body confirmation rule. `/narrator status` reports confirmation and
+  zero-budget rejection behavior. Version metadata is `0.4.5-confirm.1`.
+- **Verification.** Zero-dependency `node:test` suite expanded to 80 passing
+  tests (15 new confirmation/guard/empty-fallthrough cases). Six isolated real DSH `0.4.0-rc.1` headless scenarios with a local
+  OpenAI-compatible mock passed: confirmed final commits once with one request;
+  unconfirmed narration is retired and retried into a confirmed final; real
+  tool steps still execute once with narration; a confirmation mixed with a
+  real tool is ignored; unconfirmed narration exhausts the budget with exit 1
+  and no committed assistant message; and a silent tool call is still denied
+  by the 0.4.5 narration gate before succeeding with narration.
 
 ## 0.4.5 — wider Chinese narration-only detection
 
