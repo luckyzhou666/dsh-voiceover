@@ -1,14 +1,16 @@
 # 架构与行为契约
 
-本文件说明 `dsh-voiceover 0.7.1` 的职责边界与验证方式。项目是基于
+本文件说明 `dsh-voiceover 0.8.0` 的职责边界与验证方式。项目是基于
 `Chasterccj/dsh-narrator 0.1.0` 的社区衍生版；上游原始代码及版权声明保留 MIT
 许可（原文见 `LICENSE-UPSTREAM-MIT`）；维护者原创部分自 0.4.2 起采用
 MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.md](../NOTICE.md)。
 
-## 0.7.1 的目标
+## 0.8.0 的目标
 
 默认 `mode: 'strict'` 是**非阻塞的可见输出展示层**。它只决定哪些文本以什么形式
-显示，不决定工具能否执行、是否重试、回合能否完成：
+显示，不决定工具能否执行、是否重试、回合能否完成。0.8.0 在不改变这些边界的
+前提下，加强总提示词，并在每个主模型步骤前追加一条普通上下文提醒，鼓励模型在
+调用工具的每一步写出具体、合法的旁白信封；提醒只是建议，不改写或生成旁白：
 
 1. **工具调用始终放行。** 带工具调用的步骤只展示合法旁白正文；旁白缺失或格式
    不对时隐藏该步主模型可见正文并直接省略该步旁白，不合成任何占位提示。不重试
@@ -35,10 +37,16 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
 - `lib/output-guard.js`：只检查无工具非法最终回复；管理有界修复次数，耗尽时
   触发原样回放；不检查或重试带工具步骤，不向 DSH 抛错。
 - `lib/prompt.js`：按模式给出提示。默认非阻塞 `strict` 描述可见输出信封、
-  隐私与显示层责任；`advisory` 仅普通可选建议；`auxiliary` 保留旧说明。
-- `lib/index.js`：默认仅把 `agent/assistant-stream`、`agent/request-finish`、
-  `llm/stream` 三个钩子接到非阻塞显示层。没有工具前置门禁、续行 steer 或固定
-  fallback 注册。
+  隐私与显示层责任，并明确要求每个调用工具的步骤在工具调用之前写一句具体的
+  旁白；`advisory` 仅普通可选建议；`auxiliary` 保留旧说明。
+- `lib/step-reminder.js`：默认 `strict` 的逐步提醒。`createStepReminder` 导出
+  fail-open 的 `onPreStep(payload, next)`；`createStepReminderMessage` 生成普通
+  冻结用户角色消息，source 为 `narrator/notice/narration reminder`，指令要求
+  每个工具步骤在同一回复中先写具体旁白、结果后继续也重新写、不把提醒当用户
+  要求。不含工具、信封输出或任何模型调用。
+- `lib/index.js`：默认把 `agent/pre-step`（仅追加普通上下文提醒）、
+  `agent/assistant-stream`、`agent/request-finish`、`llm/stream` 四个钩子接到
+  非阻塞展示层。没有工具前置门禁、续行 steer、无效重试或固定 fallback 注册。
 - `lib/config.js` / `lib/command.js` / `lib/state.js`：配置默认值、`/narrator`
   状态与开关、持久化覆盖。开关不改变模式。
 - `lib/client.js`：仅样式，沿用 DSH 对带工具过程消息的分组，加左紫边和「旁白」
@@ -55,7 +63,9 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
 
 1. 归一化配置并加载 `/narrator` 持久化覆盖；始终注册 `narrator:policy` 提示与
    `/narrator` 命令。
-2. `mode === 'strict'`：创建 agents、protocol、output guard，并注册：
+2. `mode === 'strict'`：创建 agents、protocol、output guard、step reminder，并注册：
+   - `agent/pre-step`：仅在下游 `enter` 之后追加一条逐步旁白提醒；下游拒绝、
+     取消、子代理、关闭旁白或提醒构造出错都保持原决策，绝不阻断；
    - `agent/assistant-stream`：只做诊断性可见文本记账；
    - `agent/request-finish`：候选最终回复的有界修复与耗尽回放；
    - `llm/stream`：主模型流的显示投影。
@@ -144,10 +154,30 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
 ## 提示词与工作区约定
 
 `lib/prompt.js` 默认输出 `## dsh-voiceover visible output display (non-blocking strict)`：
-要求唯一信封、narration/final 边界、隐私留在原生 reasoning，并明确声明 DISPLAY
-ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式不对时省略旁白且不显示
-占位提示，最终回复有限修复耗尽后原样交回带格式警告，任务仍正常完成。字号/文案
-由测试锁定。
+要求每个调用工具的步骤在工具调用之前先写且只写一个合法 `narration` 信封，结果
+返回后的每个继续步骤都重新写具体旁白；同时要求唯一信封、narration/final 边界、
+隐私留在原生 reasoning，并明确声明 DISPLAY ONLY：工具永不因正文格式阻断/重试/
+替换，带工具步骤格式不对时省略旁白且不显示占位提示，最终回复有限修复耗尽后
+原样交回带格式警告，任务仍正常完成。字号/文案由测试锁定。
+
+## 逐步提醒（`agent/pre-step`）
+
+`lib/step-reminder.js` 在默认 `strict` 且 `narration` 开启时注册一个 Cordis
+waterfall 监听器。DSH 在每次拟议步骤组装完上下文后调用 `agent/pre-step`；插件
+先 `await next()` 得到下游决策，再决定是否在其 `messages` 末尾追加一条提醒：
+
+- `createStepReminderMessage()` 用 `contextMessage()` 生成冻结的普通 `user` 角色
+  消息，`source: { kind: 'narrator', form: 'notice', summary: 'narration reminder' }`，
+  指令是鼓励模型在工具调用前于同一条回复写一个具体的 `narration` 信封，下一步
+  继续时重新写一句，完成时才用 `final`。不输出任何旁白或信封成稿，也不包含
+  工具调用、工具结果或改变任务状态的指令。
+- 每个新步骤各有一条新消息；若下游决策里已存在同 summary 的 `narrator/notice`，
+  则保持原决策不重复追加。关闭旁白、信号已取消、子代理
+  （`session.header.delegationDepth > 0`）或下游非 `enter` 决策直接透传。
+- 监听器不调用工具、不调用模型、不抛错到 DSH。`await next()` 的异常或对下游
+  `reject` 决策不吞不改；提醒构造/日志自身出错时记录诊断并返回原决策。
+- 这只提高模型遵循展示约定的机会，不强制模型服从；模型不写或写坏旁白时，
+  仍走下面的非阻塞展示层：工具照常执行，缺失旁白静默省略，不发生格式重试。
 
 工作区 `AGENTS.md` 同步约定：模型只按显示约定写信封；思考草稿、自纠正及对工具/
 协议的心理模拟留隐藏 reasoning；不把进度当最终答复，不为格式重做已执行步骤。
@@ -164,14 +194,16 @@ ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式�
 
 ## 测试与验证
 
-`npm test` 为 117 项 `node:test` 用例（零运行时依赖），覆盖：
+`npm test` 为 125 项 `node:test` 用例（零运行时依赖），覆盖：
 
+- 逐步提醒追加位置、每步新实例、已提醒去重、关闭开关/取消/子代理/下游拒绝透传、
+  下游异常不吞、提醒构造与日志失败 fail-open，以及加强后的提示词断言；
 - 信封格式/类型/长度/格式/泄漏二次检查、工具步骤省略旁白且不生成占位、合法 final 投影；
 - DeepSeek 重放元数据对齐与未知元数据省略；
 - 原始最终回复暂存、单次回放、新请求清理、不重复隐藏及 fail-open 标记只读；
 - 守卫预算内修复、耗尽原样回放、0 预算、工具步骤不检查不重试、下游 retry
   优先、内部异常不抛错；
-- 默认 strict 仅注册三个非阻塞钩子；显式 advisory 无钩子；显式 auxiliary 保留
+- 默认 strict 仅注册四个非阻塞钩子（含逐步提醒）；显式 advisory 无钩子；显式 auxiliary 保留
   独立路径；持久化命令、状态与版本断言；历史分类器和门控模块单测。
 
 真实链路（DSH 0.4.0-rc.1 官方 headless CLI + 隔离 DSH_HOME + 临时符号链接 +

@@ -20,13 +20,13 @@ function mount(rawConfig, ctxOverrides = {}) {
   return { hooks, prompts, commands }
 }
 
-const DISPLAY_HOOKS = ['agent/assistant-stream', 'agent/request-finish', 'llm/stream']
+const DISPLAY_HOOKS = ['agent/pre-step', 'agent/assistant-stream', 'agent/request-finish', 'llm/stream']
 const LEGACY_BLOCKING_HOOKS = [
   'tools/pre-execute', 'tools/result', 'tools/post-execute', 'agent/inbox/inserted',
-  'agent/pre-step', 'agent/turn-stopping',
+  'agent/turn-stopping',
 ]
 
-test('strict is the default and wires only the non-blocking display layer', () => {
+test('strict is the default and wires only the non-blocking display layer and step reminder', () => {
   for (const raw of [undefined, {}, { narration: true, gate: true, interrupt: true, maxOutputRetries: 10 }]) {
     assert.equal(normalizeConfig(raw).mode, 'strict')
     const mounted = mount(raw)
@@ -40,8 +40,20 @@ test('strict is the default and wires only the non-blocking display layer', () =
     assert.match(prompt, /Tool calls always execute normally/)
     assert.match(prompt, /handed to DSH unchanged with a format warning/)
     assert.match(prompt, /native reasoning channel/)
+    assert.match(prompt, /START EVERY TOOL STEP WITH NARRATION/)
+    assert.match(prompt, /Every main-model step includes a short reminder/)
     assert.doesNotMatch(prompt, /MUST|NARRATOR-GATE|fixed user-facing fallback notice/)
   }
+})
+
+test('strict wires the per-step reminder and narration off leaves every decision unchanged', async () => {
+  const enabled = mount({ mode: 'strict', narration: true })
+  assert.equal(typeof enabled.hooks.get('agent/pre-step'), 'function')
+  const decision = { kind: 'enter', messages: [] }
+  const payload = { agent: { session: { header: {} } } }
+  const disabled = mount({ mode: 'strict', narration: false })
+  assert.equal(await disabled.hooks.get('agent/pre-step')(payload, async () => decision), decision)
+  for (const mode of ['advisory', 'auxiliary']) assert.equal(mount({ mode, narration: true }).hooks.has('agent/pre-step'), false)
 })
 
 test('legacy truthy settings never enable blocking tool gates or turn steering', () => {

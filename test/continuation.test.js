@@ -250,7 +250,7 @@ test('strict plugin apply stays non-blocking and does not register the legacy tu
     effect(callback) { return callback() },
   }
   applyPlugin(ctx, { mode: 'strict', maxNarrationContinuations: 1, maxNarrationDenials: 1 })
-  assert.deepEqual([...hooks.keys()], ['agent/assistant-stream', 'agent/request-finish', 'llm/stream'])
+  assert.deepEqual([...hooks.keys()], ['agent/pre-step', 'agent/assistant-stream', 'agent/request-finish', 'llm/stream'])
   assert.equal(hooks.has('agent/turn-stopping'), false)
   assert.equal(hooks.has('tools/pre-execute'), false)
 })

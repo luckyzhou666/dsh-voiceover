@@ -385,11 +385,11 @@ test('default strict plugin apply wires only the non-blocking display hooks and 
     effect(callback) { return callback() },
   }
   applyPlugin(ctx, undefined)
-  assert.deepEqual([...hooks.keys()], ['agent/assistant-stream', 'agent/request-finish', 'llm/stream'])
+  assert.deepEqual([...hooks.keys()], ['agent/pre-step', 'agent/assistant-stream', 'agent/request-finish', 'llm/stream'])
   assert.equal(hooks.has('tools/pre-execute'), false)
   assert.equal(hooks.has('tools/result'), false)
   assert.equal(hooks.has('tools/post-execute'), false)
-  assert.equal(hooks.has('agent/pre-step'), false)
+  assert.equal(typeof hooks.get('agent/pre-step'), 'function')
   assert.equal(hooks.has('agent/inbox/inserted'), false)
   assert.equal(hooks.has('agent/turn-stopping'), false)
 })

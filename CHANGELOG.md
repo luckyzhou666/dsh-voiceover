@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.8.0 — stronger narration guidance and per-step reminders
+
+- **Stronger default strict prompt.** The default non-blocking strict instructions
+  now explicitly require a fresh, concrete `narration` envelope before every
+  tool-calling step, including read-only lookups and continuations after tool
+  results, rather than only describing the envelope shape. The example uses a
+  brief ordinary progress sentence without adding a new tag or protocol.
+- **Ordinary context reminder before each main-model step.** When strict display
+  and narration are enabled, the plugin now listens to `agent/pre-step`. After
+  downstream assembly it appends one frozen user-role
+  `narrator/notice/narration reminder` context message asking for the same
+  per-step envelope. It never outputs the narration itself, never calls a tool or
+  model, never edits tools/results or task state, and never duplicates an already
+  present reminder. Narration off, child agents, aborted signals and non-`enter`
+  downstream decisions pass through unchanged.
+- **Fail-open reminder hook.** Downstream errors and `reject` decisions are not
+  swallowed or rewritten. A reminder-construction or logging failure is contained
+  with one diagnostic and the original downstream decision is returned, so the
+  reminder cannot turn presentation guidance into a run error.
+- **Bounds unchanged.** Tool calls still never retry or block because of prose;
+  missing or malformed narration is silently omitted with no placeholder; final
+  replies get bounded repair and then fail open to the original reply. Explicit
+  `advisory` and `auxiliary` modes are unchanged. Version metadata, prompt/status
+  wording, README, architecture notes and workspace guidance are synchronized at
+  0.8.0.
+- **Verification.** Zero-dependency suite: 125 passing tests, including seven new
+  step-reminder tests for append-only handling, fresh per-step messages,
+  deduplication, pass-through conditions, error containment and logger failure.
+  The real DSH headless integration run verifies the reminder reaches each main
+  model step and improves valid narration output while tool execution and final
+  fail-open behavior remain unchanged.
+
 ## 0.7.1 — omit missing narration without a placeholder
 
 - **No synthesized progress placeholder.** In default non-blocking `strict`
