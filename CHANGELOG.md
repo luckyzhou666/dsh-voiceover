@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.1 — omit missing narration without a placeholder
+
+- **No synthesized progress placeholder.** In default non-blocking `strict`
+  mode, a tool-calling step with missing, malformed, formatted, overlong or
+  otherwise invalid narration now simply has no visible narration text. The
+  original main-model text is still withheld from display; tool calls, native
+  reasoning, usage, finish metadata and final-reply fail-open behavior stay
+  unchanged. Valid narration envelopes still display their inner sentence.
+- **No text block or replay metadata is fabricated for omitted narration.**
+  The projection removes the main model's visible text blocks and inserts a
+  synthetic narration block only when one is valid. DeepSeek replay metadata is
+  aligned to the remaining blocks, and an explicit tool-call-only reply keeps
+  its tool-call metadata without an added text entry.
+- **Generated guidance and documentation updated.** Prompt, `/narrator status`,
+  README, architecture notes and workspace guidance say that missing narration
+  is omitted silently with no placeholder; the display-only and fail-open final
+  guarantees remain. Version metadata is synchronized at 0.7.1.
+- **Verification.** The zero-dependency suite has 117 passing tests, including
+  no-text and no-placeholder assertions for invalid or missing narration,
+  metadata alignment for tool-call-only replies, and preserved tool/final
+  behavior. See README and docs/architecture.md for contracts and boundaries.
+
 ## 0.7.0 — non-blocking strict display layer with fail-open final replies
 
 - **Default strict becomes a display-only layer.** `mode` now defaults to

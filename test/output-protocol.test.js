@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import {
   createOutputProtocol,
   isVoiceoverModelRequest,
-  NEUTRAL_TOOL_NARRATION,
   sanitizeBufferedChunks,
   sanitizeModelOutput,
 } from '../lib/output-protocol.js'
@@ -148,7 +147,7 @@ test('tool step with valid narration displays only the inner line and keeps ever
   assert.equal(result.chunks.at(-1).reason.kind, 'tool-calls')
 })
 
-test('tool step with missing, malformed or misplaced narration gets one neutral note and never blocks tools', () => {
+test('tool step with missing, malformed or misplaced narration omits its narration without a placeholder and never blocks tools', () => {
   const variants = [
     'raw private progress that must not be shown',
     narration('格式不对也不影响工具。') + ' trailing',
@@ -170,38 +169,41 @@ test('tool step with missing, malformed or misplaced narration gets one neutral 
     const result = sanitizeBufferedChunks(buffered)
     assert.equal(result.ok, false)
     assert.equal(result.text, '')
-    assert.equal(result.display, 'neutral-tool')
+    assert.equal(result.display, 'omitted-tool')
     assert.equal(result.hasToolCalls, true)
     assert.equal(result.reason === 'ok', false)
-    assert.equal(allText(result.chunks), NEUTRAL_TOOL_NARRATION)
+    assert.equal(allText(result.chunks), '')
     assert.equal(result.chunks.some(chunk => chunk.type === 'reasoning-delta'), true)
     assert.equal(result.chunks.filter(chunk => chunk.type === 'tool-call-delta').length, 1)
     assert.equal(result.chunks.some(chunk => chunk.block?.type === 'tool-call'), true)
     assert.equal(JSON.stringify(result.chunks).includes('raw private progress'), false)
     assert.equal(JSON.stringify(result.chunks).includes('错误地用了'), false)
-    const types = result.chunks.filter(chunk => chunk.type !== 'usage' && chunk.type !== 'finish').map(chunk => chunk.type === 'block-end' ? `end:${chunk.block.type}` : chunk.type)
-    assert.ok(types.join(',').endsWith('block-start,text-delta,end:text,block-start,tool-call-delta,end:tool-call') || types.join(',').endsWith('block-start,text-delta,end:text,block-start,tool-call-delta,end:tool-call'.replace(',block-start,tool-call-delta,end:tool-call', ',tool-call-delta,end:tool-call')))
+    assert.deepEqual(result.chunks.map(chunk => chunk.type === 'block-end' ? `end:${chunk.block.type}` : chunk.type), [
+      'block-start', 'reasoning-delta',
+      'block-start', 'tool-call-delta', 'end:tool-call', 'finish',
+    ])
     const finish = result.chunks.at(-1)
-    assert.deepEqual(finish.replayState.blocks, [{ type: 'reasoning', signature: 'sig' }, { type: 'text' }, { type: 'tool-call' }])
-    assert.equal(result.chunks.filter(chunk => chunk.type === 'text-delta').length, 1, 'exactly one synthetic text delta')
-    assert.equal(result.chunks.filter(chunk => chunk.type === 'block-end' && chunk.block?.type === 'text').length, 1, 'exactly one synthetic text block')
+    assert.deepEqual(finish.replayState.blocks, [{ type: 'reasoning', signature: 'sig' }, { type: 'tool-call' }])
+    assert.equal(result.chunks.filter(chunk => chunk.type === 'text-delta').length, 0, 'no synthetic text delta')
+    assert.equal(result.chunks.filter(chunk => chunk.type === 'block-end' && chunk.block?.type === 'text').length, 0, 'no synthetic text block')
+    assert.equal(result.chunks.filter(chunk => chunk.type === 'block-start' && chunk.blockType === 'text').length, 0, 'no synthetic text start')
   }
 })
 
-test('tool-call-only replies still get a neutral note, with replay metadata realigned even if no text existed', () => {
+test('tool-call-only replies omit narration and keep replay metadata aligned without inserting text', () => {
   const result = sanitizeBufferedChunks([
     { type: 'block-start', index: 3, blockType: 'tool-call' },
     { type: 'tool-call-delta', index: 3, id: 't', name: 'get_goal', argumentsDelta: '{}' },
     { type: 'finish', reason: { kind: 'tool-calls' }, replayState: { response: { kind: 'deepseek-messages', version: 1, model: 'm' }, blocks: [{ type: 'tool-call' }] } },
   ])
-  assert.equal(result.display, 'neutral-tool')
+  assert.equal(result.display, 'omitted-tool')
   assert.equal(result.reason, 'empty-output')
-  assert.equal(allText(result.chunks), NEUTRAL_TOOL_NARRATION)
-  assert.deepEqual(result.chunks.at(-1).replayState.blocks, [{ type: 'text' }, { type: 'tool-call' }])
-  const textBlockIndex = result.chunks.find(chunk => chunk.type === 'text-delta').index
-  const toolIndex = result.chunks.find(chunk => chunk.type === 'tool-call-delta').index
-  assert.ok(result.chunks.findIndex(chunk => chunk.type === 'text-delta') < result.chunks.findIndex(chunk => chunk.type === 'tool-call-delta'))
-  assert.notEqual(textBlockIndex, toolIndex)
+  assert.equal(allText(result.chunks), '')
+  assert.deepEqual(result.chunks.at(-1).replayState.blocks, [{ type: 'tool-call' }])
+  assert.equal(result.chunks.some(chunk => chunk.type === 'text-delta'), false)
+  assert.equal(result.chunks.some(chunk => chunk.type === 'block-end' && chunk.block?.type === 'text'), false)
+  assert.deepEqual(result.chunks.map(chunk => chunk.type), ['block-start', 'tool-call-delta', 'finish'])
+  assert.equal(result.chunks.find(chunk => chunk.type === 'tool-call-delta').index, 3)
 })
 
 test('unknown or mismatched replay metadata is dropped rather than left describing the wrong blocks', () => {
@@ -328,7 +330,7 @@ test('middleware passes through intact when narration is disabled or the request
   assert.deepEqual(await collect(normal.onModelStream(requestOptions({ purpose: 'session-title' }), () => upstream)), upstream)
 })
 
-test('tool-calling response is displayed with neutral note and leaves no violation for final-repair guard', async () => {
+test('tool-calling response omits invalid narration without a placeholder and leaves no violation for final-repair guard', async () => {
   const options = requestOptions()
   const logger = makeLogger()
   const protocol = createOutputProtocol({ runtime: makeRuntime(), logger })
@@ -338,7 +340,10 @@ test('tool-calling response is displayed with neutral note and leaves no violati
     { type: 'finish', reason: { kind: 'tool-calls' } },
   ]
   const output = await collect(protocol.onModelStream(options, () => raw))
-  assert.equal(allText(output), NEUTRAL_TOOL_NARRATION)
+  assert.equal(allText(output), '')
+  assert.equal(output.some(chunk => chunk.type === 'text-delta'), false)
+  assert.equal(output.some(chunk => chunk.type === 'block-end' && chunk.block?.type === 'text'), false)
+  assert.equal(JSON.stringify(output).includes('正在调用工具'), false)
   assert.equal(output.some(chunk => chunk.type === 'tool-call-delta'), true)
   assert.equal(JSON.stringify(output).includes('raw unwrapped main-model progress'), false)
   assert.equal(protocol.takeViolation(options.signal), undefined)

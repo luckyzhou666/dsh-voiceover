@@ -1,18 +1,19 @@
 # 架构与行为契约
 
-本文件说明 `dsh-voiceover 0.7.0` 的职责边界与验证方式。项目是基于
+本文件说明 `dsh-voiceover 0.7.1` 的职责边界与验证方式。项目是基于
 `Chasterccj/dsh-narrator 0.1.0` 的社区衍生版；上游原始代码及版权声明保留 MIT
 许可（原文见 `LICENSE-UPSTREAM-MIT`）；维护者原创部分自 0.4.2 起采用
 MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.md](../NOTICE.md)。
 
-## 0.7.0 的目标
+## 0.7.1 的目标
 
 默认 `mode: 'strict'` 是**非阻塞的可见输出展示层**。它只决定哪些文本以什么形式
 显示，不决定工具能否执行、是否重试、回合能否完成：
 
 1. **工具调用始终放行。** 带工具调用的步骤只展示合法旁白正文；旁白缺失或格式
-   不对时隐藏该步主模型可见正文并显示固定中性提示。不重试整段回复，因此不会
-   重复执行工具；`reasoning`、工具调用、参数、结果、用量与 `finish` 都保留。
+   不对时隐藏该步主模型可见正文并直接省略该步旁白，不合成任何占位提示。不重试
+   整段回复，因此不会重复执行工具；`reasoning`、工具调用、参数、结果、用量与
+   `finish` 都保留。
 2. **候选最终回复有限修复。** 合法 `final` 信封只显示内部完整正文。格式不合格
    时仅暂扣本次尝试并追加有限次 `output repair` 通知；预算耗尽（或设为 0）时
    记录一次格式警告，把真实原始回复原样交给 DSH 收尾。任务保持 `completed`，
@@ -30,7 +31,7 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
 
 - `lib/output-protocol.js`：主模型流缓冲、信封校验、显示投影、原回复临时保存
   与按信号回放；导出 `sanitizeModelOutput`、`sanitizeBufferedChunks`、
-  `isVoiceoverModelRequest`、`createOutputProtocol`、`NEUTRAL_TOOL_NARRATION`。
+  `isVoiceoverModelRequest`、`createOutputProtocol`。
 - `lib/output-guard.js`：只检查无工具非法最终回复；管理有界修复次数，耗尽时
   触发原样回放；不检查或重试带工具步骤，不向 DSH 抛错。
 - `lib/prompt.js`：按模式给出提示。默认非阻塞 `strict` 描述可见输出信封、
@@ -77,7 +78,7 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
   Markdown、代码和完整答复。
 - 信封外不能有前后缀或第二个信封；内部不可嵌套；空正文或无实质字符无效。
 - 可见正文中出现思考/工具协议式强标签或多个泄漏草稿信号时仅影响展示：带工具
-  步骤换成中性提示，最终候选触发有限修复。判定是额外第二层防线，不是唯一防线。
+  步骤省略旁白，最终候选触发有限修复。判定是额外第二层防线，不是唯一防线。
 
 ### 主模型流边界（`llm/stream`）
 
@@ -90,19 +91,19 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
    `block-start`/`tool-call-delta`/`block-end` 的工具块决定 `hasToolCalls`；
    `reasoning` 从不计入可见文本。输入原始可见文本不出现在返回结构中。
 3. **带工具步骤**：合法 `narration` → `display: 'narration'`；其他任意原因
-   （缺失、畸形、类型错、过长、格式、可疑内容或空）→ `display: 'neutral-tool'`，
-   显示固定 `NEUTRAL_TOOL_NARRATION = '正在调用工具，继续处理中。'`。重写时删去
-   所有原可见 `text` chunk，在首个工具相关 chunk 之前插入新的普通文本块；其余
-   chunk 保持。该步骤不产生待修复违规、不回写、不重试。因此工具调用次数与顺序
-   不受格式影响。
+   （缺失、畸形、类型错、过长、格式、可疑内容或空）→ `display: 'omitted-tool'`。
+   重写时删去所有原可见 `text` chunk，只有合法旁白才在首个工具相关 chunk 之前
+   插入普通文本块；其余情况不合成任何文本或占位提示；其余 chunk 保持。该步骤
+   不产生待修复违规、不回写、不重试。因此工具调用次数与顺序不受格式影响。
 4. **无工具步骤**：合法 `final` → `rewriteFinalDisplay` 仅显示内部正文；如果原回复
    有多个文本块，布局变化时省略该尝试的私有重放元数据。非法时
    `display: 'withheld-final'`，输出移除全部可见文本但保留其余 chunk；原始完整
    `buffered` 只暂存在进程内 `WeakMap`，供守卫有界修复/耗尽回放，不写日志或磁盘。
 5. **重放元数据**：DeepSeek v1 `replayState.blocks` 必须与最终块顺序/类型对齐。
-   工具步骤删除原 `text` metadata 并在首个 `tool-call` 前插入新文本项，保留
-   `reasoning.signature`；无法安全映射时删掉整个 `finish.replayState`。未知
-   adapter 的私有元数据在布局变化时保守省略，不能留下错位状态。
+   工具步骤删除原 `text` metadata；只有存在合法合成旁白时才在首个 `tool-call`
+   前插入文本项，省略旁白时不插入。保留 `reasoning.signature`；无法安全映射时
+   删掉整个 `finish.replayState`。未知 adapter 的私有元数据在布局变化时保守
+   省略，不能留下错位状态。
 6. **异常 fail-open**：投影内部抛出异常时只告警，直接逐条吐出缓冲上游流。
 
 `createOutputProtocol` 的状态仅按 `signal` 作键，不存跨请求文本：
@@ -144,8 +145,9 @@ MITNC-1.0（根目录 `LICENSE`）。来源、署名与分层许可见 [NOTICE.m
 
 `lib/prompt.js` 默认输出 `## dsh-voiceover visible output display (non-blocking strict)`：
 要求唯一信封、narration/final 边界、隐私留在原生 reasoning，并明确声明 DISPLAY
-ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式不对时显示中性提示，
-最终回复有限修复耗尽后原样交回带格式警告，任务仍正常完成。字号/文案由测试锁定。
+ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式不对时省略旁白且不显示
+占位提示，最终回复有限修复耗尽后原样交回带格式警告，任务仍正常完成。字号/文案
+由测试锁定。
 
 工作区 `AGENTS.md` 同步约定：模型只按显示约定写信封；思考草稿、自纠正及对工具/
 协议的心理模拟留隐藏 reasoning；不把进度当最终答复，不为格式重做已执行步骤。
@@ -164,7 +166,7 @@ ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式�
 
 `npm test` 为 117 项 `node:test` 用例（零运行时依赖），覆盖：
 
-- 信封格式/类型/长度/格式/泄漏二次检查、工具步骤中性回退、合法 final 投影；
+- 信封格式/类型/长度/格式/泄漏二次检查、工具步骤省略旁白且不生成占位、合法 final 投影；
 - DeepSeek 重放元数据对齐与未知元数据省略；
 - 原始最终回复暂存、单次回放、新请求清理、不重复隐藏及 fail-open 标记只读；
 - 守卫预算内修复、耗尽原样回放、0 预算、工具步骤不检查不重试、下游 retry
@@ -179,7 +181,7 @@ ONLY：工具永不因正文格式阻断/重试/替换，带工具步骤格式�
 2. **valid-narration-with-tool**：合法旁白正文 + 真实 `get_goal` 调用/结果；工具后
    合法最终答复原样显示。
 3. **invalid-narration-with-tool-still-runs**：未包旁白信封印章的主模型原文被隐藏，
-   仅显示中性提示；工具仍执行一次，随后最终答复正常；主请求总数 2。
+   该步省略旁白且无可见占位提示；工具仍执行一次，随后最终答复正常；主请求总数 2。
 4. **invalid-final-repaired-in-budget**：非法最终草稿只暂扣，追加一次修复通知；
    第二次合法最终答复成为唯一提交文本；原始草稿不在 stdout 或持久化可见消息。
 5. **invalid-final-budget-exhausted-fail-open**：连续三个非法/最终回复，两次修复
