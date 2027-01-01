@@ -1,13 +1,13 @@
 # 架构与行为契约
 
 本文件说明 `dsh-voiceover 1.0.0` 的职责边界、执行流程和验证方式。
-它基于 `dsh-voiceover 0.4.5`（提交 `93f6163`），保留 0.4.5 的旁白门禁、不可逆
-动作门禁、插话即停、纯旁白续行和紧凑过程呈现，并用**模型显式确认最终正文**替换
-原先“靠中英文关键词判断无工具回复是不是旁白”的提交前启发式。
+它保留强制旁白门禁、不可逆动作门禁、插话即停、纯旁白续行和紧凑过程呈现，并用
+**模型显式确认最终正文**替代“靠中英文关键词判断无工具回复是不是旁白”的提交前
+启发式。
 
-项目基于 `Chasterccj/dsh-narrator 0.1.0` 及其衍生版 `luckyzhou666/dsh-voiceover`；
+项目基于 `Chasterccj/dsh-narrator` 及其衍生版 `luckyzhou666/dsh-voiceover`；
 上游原始代码保持 MIT 许可（原文见 `LICENSE-UPSTREAM-MIT`），衍生版维护者的原创
-部分自 0.4.2 起采用 MITNC-1.0（根目录 `LICENSE`）。来源与署名见
+部分采用 MITNC-1.0（根目录 `LICENSE`）。来源与署名见
 [NOTICE.md](../NOTICE.md)。
 
 ## 目标与核心协议
@@ -29,13 +29,13 @@
 - 重试预算 `maxOutputRetries`（默认 2，`0..10`）耗尽后，仍未确认的文本和泄漏草稿
   被暂扣而非提交；插件在下一模型流上**不调用提供方**，直接合成并提交一条固定安全
   说明，轮次正常 `completed`，不再抛错导致界面报红。`maxOutputRetries: 0` 即零
-  自动重写，首次未确认/泄漏尝试就直接安全收尾。空回复在预算耗尽后仍交给 0.4.5 的
+  自动重写，首次未确认/泄漏尝试就直接安全收尾。空回复在预算耗尽后仍交给原有的
   `agent/turn-stopping` 续行守卫。
 - 同一回复里若 `confirm_final_body` 与真实工具混用，插件只剥离确认调用并忽略该
   确认，真实工具照常执行；这些工具之后的最终正文仍需重新确认。
 
-设计取舍：不要求模型在每一步的工具调用旁白外加信封（0.4.6+ 路线），而是只在最终
-提交点增加一个显式确认动作；真实工具步骤仍沿用 0.4.5 的强制旁白规则，因此模型
+设计取舍：不要求模型在每一步的工具调用旁白外加信封，而是只在最终提交点增加一个
+显式确认动作；真实工具步骤仍沿用强制旁白规则，因此模型
 不需要放弃写旁白。`confirm_final_body` 是工具 schema 里的明确选项，比纯文本约定
 更不容易被忽略。
 
@@ -46,8 +46,8 @@
 | `lib/index.js` | Cordis host 入口；注册提示词、`confirm_final_body` 工具、`llm/stream` 确认投影、`tools/pre-execute` 门禁、`agent/turn-stopping` 续行、`agent/assistant-stream` 观察、`agent/request-finish` 提交前守卫、`/narrator` 命令。`inject` 包含 `systemPrompt`、`commands`、`tools`。 |
 | `lib/final-confirmation.js` | 确认工具定义 `createConfirmToolDefinition()`；纯函数 `analyzeConfirmationStream(chunks, {previousCandidate})` 识别并剥离确认调用、裸确认使用上一条候选、归一 finish 原因、对齐/丢弃重放元数据；`createFinalConfirmation()` 提供按请求 `signal` 的确认状态、候选正文、安全兜底武装与 `llm/stream` 投影。 |
 | `lib/output-guard.js` | 提交前守卫：重建净化后的当前尝试；检查泄漏草稿、空回复、未确认的无工具回复；管理 `maxOutputRetries` 预算与固定重写通知；预算内记住上一条候选，预算耗尽时武装安全说明或让空回复进入续行。 |
-| `lib/prompt.js` | 0.4.5 旁白规则 + 最终正文确认规则；要求每个真实工具步骤先写旁白，完成时写完整正文并附带 `confirm_final_body`。 |
-| `lib/narration.js` | 工具前旁白判定：`confirm_final_body` 与 `ask_user_question` 列入内置豁免；`visibleNarration`、`refreshAssistantStep` 等保持 0.4.5 行为。 |
+| `lib/prompt.js` | 旁白规则 + 最终正文确认规则；要求每个真实工具步骤先写旁白，完成时写完整正文并附带 `confirm_final_body`。 |
+| `lib/narration.js` | 工具前旁白判定：`confirm_final_body` 与 `ask_user_question` 列入内置豁免；`visibleNarration`、`refreshAssistantStep` 等保持原有行为。 |
 | `lib/gate.js` | 不可逆动作门禁、旁白检查、子代理报告和回合重置。 |
 | `lib/continuation.js` | `agent/turn-stopping` 兜底：对空回复或仍然出现的可见未完成纯旁白进行有限续行。 |
 | `lib/interrupt.js` | 运行中用户插话的取消、重新投递与新回合提示。 |
@@ -58,7 +58,7 @@
 
 ## 一轮执行的时序
 
-### 1. 工具步骤：0.4.5 强制旁白
+### 1. 工具步骤：强制旁白
 
 1. 模型准备调用一个或多个真实工具时，必须在同一条回复里先写至少一句普通可见正文。
 2. `llm/stream` 对没有 `confirm_final_body` 的回复原样透传（工具步骤不会因为正文
@@ -120,19 +120,18 @@
     文本块与 `finish stop`，并标记已确认；DSH 正常提交该说明、轮次 `completed`。
     仅当兜底机制不可用（内部异常）时才保留 fail-closed 抛错；
   - `empty-reply`：记录一次警告，允许下游完成并在 `agent/turn-stopping` 交给
-    0.4.5 的有限续行守卫。
+    有限的续行守卫。
 - 守卫自身状态/分类异常：`logger.warn` 后 fail-open，返回下游，不把插件内部故障
   升级为任务失败；主动的拒绝错误原样重抛。
-- 通知写入失败时 `beforeResend` reject，DSH 不会提交被暂扣草稿；该行为与 0.4.5
-  一致。
+- 通知写入失败时 `beforeResend` reject，DSH 不会提交被暂扣草稿。
 
-### 4. 空回复与纯旁白续行（0.4.5 保留）
+### 4. 空回复与纯旁白续行
 
 `agent/turn-stopping` 守卫在回合即将关闭时检查最后一条已提交助手消息。空回复或
 保守判定为“只宣布下一步、没有工具”的短旁白，在回合预算内通过 `agent.steer(...)`
 注入固定 `voiceover continuation` 通知，要求模型在同一回复中补旁白与真实工具，或
 直接给完整最终回答。正常确认后的最终正文不会到达“未完成旁白”判定；预算耗尽或
-关闭 `maxNarrationContinuations` 时按 0.4.5 行为放行/结束。
+关闭 `maxNarrationContinuations` 时按原有行为放行/结束。
 
 ## 确认投影的边界
 
@@ -158,7 +157,7 @@
 ## 提示词与工作区约定
 
 `lib/prompt.js` 默认输出 `## dsh-voiceover policy (enforced by a plugin; follow it exactly)`：
-保留 0.4.5 的旁白规则，并把“无工具回复会结束回合”的旧说明改为显式确认协议：
+保留旁白规则，并使用显式确认协议说明最终正文：
 
 - 每个真实工具步骤前先写自然语言短旁白，与真实工具调用放在同一回复；
 - 完成任务时写完整最终正文并附带 `confirm_final_body`，不能与真实工具混用；
@@ -171,7 +170,7 @@
 ## Web 呈现层
 
 DSH 原生把带工具调用的中间助手正文标记为过程成员，并支持
-`ui-chat.foldedReplies: final`。1.0.0 保持 0.4.5 的客户端样式与停止回合
+`ui-chat.foldedReplies: final`。1.0.0 保持客户端样式与停止回合
 折叠控制器不变：
 
 - 只选中 `data-chat-flow-kind="assistant-step"` 且
@@ -184,7 +183,7 @@ DSH 原生把带工具调用的中间助手正文标记为过程成员，并支�
 
 ## 测试与验证
 
-- `npm test`：85 项零依赖 `node:test` 用例，包括 0.4.5 原有的 65 项（门禁、续行、
+- `npm test`：85 项零依赖 `node:test` 用例，包括原有的 65 项（门禁、续行、
   摘要/泄漏分类、提示词、配置、命令、客户端）以及新增 20 项确认协议/守卫测试。
 - 新增覆盖：确认工具定义及无害回退执行、主模型请求识别、最终正文 + 确认被接受
   且剥离、确认与真实工具混用被忽略、无正文/截断/错误 finish 不确认、普通工具
@@ -215,7 +214,7 @@ DSH 原生把带工具调用的中间助手正文标记为过程成员，并支�
 - 预算耗尽时原文不会显示，用户只会看到固定安全说明并可回复“继续”/重试；关闭
   旁白或投影异常时可能直接透传。兜底武装本身不可用的内部异常才会保留 fail-closed
   抛错。
-- 纯旁白续行仍保留 0.4.5 的保守文本启发式，仅在空回复等兜底路径生效；它不是对
+- 纯旁白续行仍保留保守文本启发式，仅在空回复等兜底路径生效；它不是对
   模型意图的语义证明。
 - 如果 DSH 未来改变 `llm/stream` chunk 结构、`agent/request-finish` 决策协议或工具
   注册接口，需要同步调整 `final-confirmation.js`、`output-guard.js` 及其测试。
