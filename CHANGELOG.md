@@ -28,6 +28,7 @@
 - **Cross-machine documentation.** README includes generic installation and
   acceptance guidance, and `INSTALL.md` gives a step-by-step guide for another
   computer, including bundle activation, recommended configuration, the
+  `AGENTS.md` behavior contract to add on the target computer, the
   `tool-registry-native.allow` requirement for `confirm_final_body`, model
   prompts for installation, verification, and rollback.
 - **Verification.** 85 zero-dependency `node:test` tests pass; five isolated

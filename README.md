@@ -71,6 +71,10 @@ CLI 会把参数转发给 profile 的包管理器，不保证把新组合包写�
     quietTools: []              # 显式豁免旁白/不可逆门禁的工具名通配
 ```
 
+### AGENTS.md 行为约定
+
+插件策略由 `lib/prompt.js` 自动注入；为让其他电脑上的模型也稳定看到同一套可见输出与确认约定，请把 [INSTALL.md 第 5 节](INSTALL.md) 的完整段落追加到目标电脑的全局 `~/.dsh/AGENTS.md`（Windows `C:\Users\<用户名>\.dsh\AGENTS.md`）或当前项目根目录的 `AGENTS.md`。若目标文件里已有旧的 dsh-voiceover 信封/标签段，先删除旧段，不要与新约定并存。
+
 ### 工具白名单（容易漏掉）
 
 如果 profile 配置了 `@deepseek-ai/dsh-tool-registry-native` 的 `config.allow`，必须把 `confirm_final_body` 追加进已有列表：
